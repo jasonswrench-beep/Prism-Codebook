@@ -484,7 +484,11 @@ impl Api {
                     let out = io::xlsx::write(&copy, &self.provenance()?)?;
                     ("data.xlsx", out.bytes, out.losses)
                 }
-                other => return Err(ApiError::new("args", format!("`{}` is not a format for a shareable copy (spss, xlsx, stata)", other))),
+                "rds" | "r" => {
+                    let out = io::rds::write(&copy);
+                    ("data.rds", out.bytes, out.losses)
+                }
+                other => return Err(ApiError::new("args", format!("`{}` is not a format for a shareable copy (spss, xlsx, stata, rds)", other))),
             };
             if !warn.is_empty() {
                 losses.insert(f.clone(), json!(warn));

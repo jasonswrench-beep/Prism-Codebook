@@ -3,6 +3,7 @@
 
 pub mod csv;
 pub mod excel;
+pub mod rds;
 pub mod spss;
 pub mod stata;
 pub mod xlsx;

@@ -341,6 +341,7 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
             ['spss', 'SPSS (.sav)'],
             ['xlsx', 'Excel (.xlsx)'],
             ['stata', 'Stata (.dta)'],
+            ['rds', 'R (.rds)'],
           ].map(([f, label]) => (
             <label key={f} className="row gap">
               <input type="checkbox" checked={formats.includes(f)} onChange={() => { setLosses(null); setFormats(formats.includes(f) ? formats.filter((x) => x !== f) : [...formats, f]); }} />
@@ -352,7 +353,7 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
           <div className="warn" role="alert">
             <p>These formats cannot hold everything in the copy:</p>
             <ul>
-              {Object.entries(losses).flatMap(([f, ws]) => ws.map((w) => <li key={f + w}>{f === 'xlsx' ? 'Excel' : f === 'spss' ? 'SPSS' : 'Stata'}: {w}</li>))}
+              {Object.entries(losses).flatMap(([f, ws]) => ws.map((w) => <li key={f + w}>{({ xlsx: 'Excel', spss: 'SPSS', stata: 'Stata', rds: 'R' } as Record<string, string>)[f] ?? f}: {w}</li>))}
             </ul>
             <div className="row gap">
               <button type="button" className="primary" onClick={() => writeCopy(true)}>

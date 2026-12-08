@@ -612,13 +612,13 @@ fn a_shareable_copy_masks_what_was_chosen_and_records_it() {
     assert!(api.call("share.export", json!({ "spec": spec, "name": "second" })).is_err(), "a copy is never overwritten");
 
     // The copy in SPSS, Excel and Stata too: the losses are shown first and nothing is written until confirmed.
-    let ask = call(&mut api, "share.export", json!({ "spec": spec, "name": "formats", "formats": ["spss", "xlsx", "stata"] }));
+    let ask = call(&mut api, "share.export", json!({ "spec": spec, "name": "formats", "formats": ["spss", "xlsx", "stata", "rds"] }));
     assert_eq!(ask["needsConfirm"], true);
     assert!(ask["losses"]["stata"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("Measurement levels")));
     assert!(!dir.path().join("study").join("shares").join("formats").exists());
-    let out3 = call(&mut api, "share.export", json!({ "spec": spec, "name": "formats", "formats": ["spss", "xlsx", "stata"], "confirm": true }));
+    let out3 = call(&mut api, "share.export", json!({ "spec": spec, "name": "formats", "formats": ["spss", "xlsx", "stata", "rds"], "confirm": true }));
     let f3 = Path::new(out3["folder"].as_str().unwrap()).to_path_buf();
-    for f in ["data.sav", "data.xlsx", "data.dta", "data.csv"] {
+    for f in ["data.sav", "data.xlsx", "data.dta", "data.rds", "data.csv"] {
         assert!(f3.join(f).exists(), "{}", f);
     }
     // Each file holds the masked copy: read back, its canonical CSV is the copy's.
@@ -630,6 +630,37 @@ fn a_shareable_copy_masks_what_was_chosen_and_records_it() {
         call(&mut api2, "export.csv", json!({ "path": back }));
         assert_eq!(std::fs::read_to_string(&back).unwrap(), want, "{} holds the masked copy", f);
     }
+    // R reads the .rds file: the same values as the CSV, the labels and declared codes as the haven package expects.
+    if let Some(rscript) = rscript() {
+        let check = dir.path().join("check-rds.R");
+        std::fs::write(&check, r#"
+d <- readRDS("data.rds")
+stopifnot(is.data.frame(d), inherits(d$trust_1, "haven_labelled_spss"))
+stopifnot(attr(d$trust_1, "na_values") == 99, names(attr(d$trust_1, "labels"))[attr(d$trust_1, "labels") == 99] == "Prefer not to answer")
+x <- unclass(d$trust_1); attributes(x) <- NULL; stopifnot(sum(is.na(haven::zap_missing(d$trust_1))) == sum(is.na(x) | x %in% 99), any(x %in% 99))
+plain <- as.data.frame(lapply(d, function(x) { if (inherits(x, "Date")) format(x, "%Y-%m-%d") else { attributes(x) <- NULL; x } }), check.names = FALSE)
+write.csv(plain, "from-rds.csv", row.names = FALSE, na = "", fileEncoding = "UTF-8")
+"#).unwrap();
+        let out = std::process::Command::new(rscript).arg(&check).current_dir(&f3).output().unwrap();
+        assert!(out.status.success(), "R failed: {} {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let ours = read_csv(&f3.join("data.csv"));
+        let theirs = read_csv(&f3.join("from-rds.csv"));
+        assert_eq!(ours[0], theirs[0]);
+        assert_eq!(ours.len(), theirs.len());
+        for (a, b) in ours.iter().zip(theirs.iter()).skip(1) {
+            for (k, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+                let same = x == y || matches!((x.parse::<f64>(), y.parse::<f64>()), (Ok(p), Ok(q)) if (p - q).abs() <= 1e-9 * p.abs().max(1.0));
+                assert!(same, "{}: {} in the CSV, {} from the .rds", ours[0][k], x, y);
+            }
+        }
+        std::fs::remove_file(f3.join("from-rds.csv")).unwrap();
+    } else {
+        eprintln!("Rscript not found; the .rds file was not opened in R");
+    }
+}
+
+fn rscript() -> Option<String> {
+    std::env::var("PRISMCODEBOOK_RSCRIPT").ok().or_else(|| std::process::Command::new("Rscript").arg("--version").output().ok().filter(|o| o.status.success()).map(|_| "Rscript".to_string()))
 }
 
 #[test]
