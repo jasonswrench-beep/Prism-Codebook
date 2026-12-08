@@ -239,7 +239,7 @@ function ExportView(props: { state: State; onMessage: (m: string) => void; onErr
     const path = await pickSave(`Save ${label}`, `${stem}.${ext}`, [ext], label);
     if (!path) return;
     try {
-      const r = await call<{ files?: string[]; needsConfirm?: boolean; losses?: string[] }>(cmd, { path, ...extra });
+      const r = await call<{ files?: string[]; needsConfirm?: boolean; losses?: string[]; warnings?: string[] }>(cmd, { path, ...extra });
       if (r.needsConfirm) {
         setConfirm({
           what: label,
@@ -251,7 +251,7 @@ function ExportView(props: { state: State; onMessage: (m: string) => void; onErr
         });
         return;
       }
-      props.onMessage(`Wrote ${(r.files ?? []).map(baseName).join(' and ')}.`);
+      props.onMessage(`Wrote ${(r.files ?? []).map(baseName).join(' and ')}.${(r.warnings ?? []).map((w) => ' ' + w).join('')}`);
     } catch (e) {
       props.onError(errorText(e));
     }
@@ -306,13 +306,16 @@ function ExportView(props: { state: State; onMessage: (m: string) => void; onErr
         </div>
         <div className="card">
           <h2>Codebook</h2>
-          <p>One entry per variable with its response options and counts, missing codes, how it was made or scored, and summary statistics. Both versions have real headings and table headers for screen readers.</p>
+          <p>One entry per variable with its response options and counts, missing codes, how it was made or scored, and summary statistics. Every version has real headings and table headers for screen readers; the PDF is tagged, with bookmarks and a linked list of variables.</p>
           <div className="row gap">
             <button type="button" onClick={() => save('export.codebook', 'html', 'Codebook (web page)', { format: 'html' })}>
               Web page
             </button>
             <button type="button" onClick={() => save('export.codebook', 'docx', 'Codebook (Word)', { format: 'docx' })}>
               Word
+            </button>
+            <button type="button" onClick={() => save('export.codebook', 'pdf', 'Codebook (PDF)', { format: 'pdf' })}>
+              PDF
             </button>
           </div>
         </div>
@@ -336,8 +339,8 @@ function ExportView(props: { state: State; onMessage: (m: string) => void; onErr
             type="button"
             onClick={async () => {
               try {
-                const r = await call<{ files: string[] }>('export.all');
-                props.onMessage(`Wrote ${r.files.length} files to the exports folder.`);
+                const r = await call<{ files: string[]; warnings?: string[] }>('export.all');
+                props.onMessage(`Wrote ${r.files.length} files to the exports folder.${(r.warnings ?? []).map((w) => ' ' + w).join('')}`);
               } catch (e) {
                 props.onError(errorText(e));
               }

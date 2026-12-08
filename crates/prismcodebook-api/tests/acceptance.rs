@@ -431,12 +431,22 @@ fn r_export_repeats_every_step() {
     // Export all writes it too.
     let all = call(&mut api, "export.all", json!({}));
     let files: Vec<String> = all["files"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect();
-    for want in ["recipe.R", "codebook.html", "codebook.docx"] {
+    for want in ["recipe.R", "codebook.html", "codebook.docx", "codebook.pdf"] {
         assert!(files.iter().any(|f| f.ends_with(want)), "export.all writes {}", want);
     }
     let cb = std::fs::read_to_string(dir.path().join("study").join("exports").join("codebook.html")).unwrap();
     assert!(cb.contains("<caption>Response options of trust_1</caption>"));
     assert!(cb.contains("Prefer not to answer</td><td>"), "the 99 option keeps its label");
+    let pdf = std::fs::read(dir.path().join("study").join("exports").join("codebook.pdf")).unwrap();
+    assert!(pdf.starts_with(b"%PDF-"));
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/StructTreeRoot") && text.contains("/MarkInfo"), "the PDF is tagged");
+    assert!(text.contains("(Response options of trust_1)"), "table captions are in the PDF");
+    // A character the PDF's font lacks is named in a warning, and the other formats still carry it.
+    call(&mut api, "step.apply", json!({ "step": { "type": "relabel", "var": var_id(&st, "age_years"), "label": "Age \u{2265} 18, in years (\u{03b1} check)" } }));
+    let w = call(&mut api, "export.codebook", json!({ "path": dir.path().join("cb.pdf"), "format": "pdf" }));
+    let warn = w["warnings"][0].as_str().unwrap();
+    assert!(warn.contains("U+2265") && warn.contains("U+03B1"), "{}", warn);
 
     // With R installed, the script must reproduce the canonical CSV's values.
     let rscript = std::env::var("PRISMCODEBOOK_RSCRIPT").ok().or_else(|| {

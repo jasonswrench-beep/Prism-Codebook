@@ -147,11 +147,11 @@ pub fn build(ds: &Dataset, prov: &Provenance, title: &str) -> Codebook {
     Codebook { title: title.to_string(), provenance: prov.clone(), rows: ds.n_rows(), entries }
 }
 
-fn pct(x: f64) -> String {
+pub(crate) fn pct(x: f64) -> String {
     format!("{:.1}%", x)
 }
 
-fn heading(e: &Entry) -> String {
+pub(crate) fn heading(e: &Entry) -> String {
     if e.label.is_empty() {
         e.name.clone()
     } else {
@@ -159,7 +159,7 @@ fn heading(e: &Entry) -> String {
     }
 }
 
-fn summary_line(cb: &Codebook) -> String {
+pub(crate) fn summary_line(cb: &Codebook) -> String {
     let p = &cb.provenance;
     format!(
         "{} rows and {} variables, from the source file {} (SHA-256 {}) with recipe version {}.",
@@ -171,7 +171,7 @@ fn summary_line(cb: &Codebook) -> String {
     )
 }
 
-fn entry_meta(e: &Entry) -> String {
+pub(crate) fn entry_meta(e: &Entry) -> String {
     let mut s = format!("Variable {}, {}, from the {}", e.id, e.kind, e.origin);
     if e.original_name != e.name {
         s.push_str(&format!("; original name {}", e.original_name));
@@ -180,7 +180,7 @@ fn entry_meta(e: &Entry) -> String {
     s
 }
 
-fn counts_line(e: &Entry) -> String {
+pub(crate) fn counts_line(e: &Entry) -> String {
     format!(
         "{} of {} rows have a valid value; {} {} blank (system missing). {} distinct value{}.",
         e.valid,

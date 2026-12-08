@@ -20,7 +20,7 @@
 //!   export.spss { path, confirm? }                                          -> { files } or { needsConfirm, losses }
 //!   export.xlsx { path, confirm? }                                          -> { files } or { needsConfirm, losses }
 //!   export.lossCheck { format: csv-plain|spss|xlsx }                        -> { losses }
-//!   export.all                                                              -> { files }
+//!   export.all                                                              -> { files, warnings }
 //!   replay.start { path, recipePath? }                                      -> ReplayState
 //!   replay.decide { decisions }                                             -> ReplayState
 //!   replay.accept { folder?, name? }                                        -> State
@@ -618,7 +618,18 @@ impl Api {
         match fmt {
             "html" => write_text(path, &prismcodebook_core::codebook::html(&cb))?,
             "docx" | "word" => write_bytes(path, &prismcodebook_core::codebook::docx(&cb, &now()))?,
-            other => return Err(ApiError::new("args", format!("`{}` is not a codebook format (html, docx)", other))),
+            "pdf" => {
+                let out = prismcodebook_core::pdf::pdf(&cb, &now());
+                write_bytes(path, &out.bytes)?;
+                if !out.unsupported.is_empty() {
+                    let chars: String = out.unsupported.iter().map(|c| format!("{} (U+{:04X})", c, *c as u32)).collect::<Vec<_>>().join(", ");
+                    return Ok(json!({
+                        "files": [path.display().to_string()],
+                        "warnings": [format!("The PDF's font cannot show {}; {} printed as a question mark, and screen readers still read the right text. The web page and the Word document show every character.", chars, if out.unsupported.len() == 1 { "it is" } else { "they are" })],
+                    }));
+                }
+            }
+            other => return Err(ApiError::new("args", format!("`{}` is not a codebook format (html, docx, pdf)", other))),
         }
         Ok(json!({ "files": [path.display().to_string()] }))
     }
@@ -627,11 +638,15 @@ impl Api {
         let l = self.l()?;
         let dir = l.project.folder.join("exports");
         let mut files: Vec<String> = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
         let mut add = |v: Value| {
             if let Some(a) = v.get("files").and_then(|f| f.as_array()) {
                 for f in a {
                     files.push(f.as_str().unwrap_or_default().to_string());
                 }
+            }
+            if let Some(a) = v.get("warnings").and_then(|f| f.as_array()) {
+                warnings.extend(a.iter().filter_map(|w| w.as_str().map(String::from)));
             }
         };
         add(self.export_csv(&dir.join("clean.csv"))?);
@@ -642,10 +657,11 @@ impl Api {
         add(self.export_r(&dir.join("recipe.R"))?);
         add(self.export_codebook(&dir.join("codebook.html"), "html")?);
         add(self.export_codebook(&dir.join("codebook.docx"), "docx")?);
+        add(self.export_codebook(&dir.join("codebook.pdf"), "pdf")?);
         let rp = dir.join("recipe.json");
         write_text(&rp, &l.project.recipe.to_json())?;
         files.push(rp.display().to_string());
-        Ok(json!({ "files": files }))
+        Ok(json!({ "files": files, "warnings": warnings }))
     }
 
     fn replay_start(&mut self, a: &Value) -> R<Value> {

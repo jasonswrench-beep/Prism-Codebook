@@ -11,6 +11,7 @@ pub mod codebook;
 pub mod export;
 pub mod formula;
 pub mod identify;
+pub mod pdf;
 pub mod profile;
 pub mod pscale;
 pub mod rcode;

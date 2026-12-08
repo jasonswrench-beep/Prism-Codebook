@@ -6,7 +6,7 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 
 - [ ] Start the window with `RUN PRISM CODEBOOK.bat` and walk through import, a few steps, export and a replay with the files in `tests/fixtures`. The screens were tried in a browser through the development bridge; the window itself was compiled but not yet opened.
 - [ ] Use every screen with the keyboard only, and with NVDA: the import table, the variable list, the grid (arrow keys, Home, End, Page Up and Page Down), the step builder, the replay decisions and the loss confirmation.
-- [ ] Check the dictionary web page and the cleaning report with a screen reader.
+- [ ] Check the dictionary web page, the cleaning report and the PDF codebook (headings, tables, bookmarks and the linked list of variables) with a screen reader.
 - [ ] Open an SPSS file written here in SPSS: labels, missing codes and ranges, measurement levels, dates and the custom attributes.
 - [ ] Open an Excel file written here: the Data, Variables and Value labels sheets.
 - [ ] Link a real scale saved by Prism Survey (not only the synthetic `tests/fixtures/trust.pscale`), including one with a recode table, a semantic differential and items only suggested for reversal, and check the plan against the scale's published scoring.
