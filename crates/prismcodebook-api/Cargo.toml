@@ -1,5 +1,6 @@
 [package]
 name = "prismcodebook-api"
+description = "The command layer the Prism Codebook window talks to: one call(cmd, args) shared by the window, the command line and the tests."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,3 +10,10 @@ publish = false
 
 [dependencies]
 prismcodebook-core = { path = "../prismcodebook-core" }
+prismcodebook-io = { path = "../prismcodebook-io" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

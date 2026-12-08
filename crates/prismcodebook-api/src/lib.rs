@@ -1,1 +1,678 @@
+//! The command layer. The window calls `Api::call(cmd, args)` with JSON and gets JSON back; the tests and the command
+//! line call the same function, so what ships is what was tested. See docs/API.md for each command.
+//!
+//!   import.preview { path, delimiter?, encoding?, sheet?, headerRow? }      -> ImportPreview
+//!   project.create { folder, name, path, delimiter?, encoding?, sheet?, headerRow?, columns? } -> State
+//!   project.open { folder }                                                 -> State
+//!   project.close                                                           -> null
+//!   project.state                                                           -> State
+//!   data.page { start, count, columns? }                                    -> Page
+//!   variable.profile { id }                                                 -> VarProfile
+//!   profile.file                                                            -> FileProfile
+//!   formula.check { text }                                                  -> { bound, display }
+//!   step.preview { step }                                                   -> Preview
+//!   step.apply { step, note? }                                              -> { outcome, state }
+//!   step.remove { id }                                                      -> State
+//!   step.note { id, note }                                                  -> State
+//!   export.csv { path }                                                     -> { files }
+//!   export.dictionary { path, format: json|csv|html }                       -> { files }
+//!   export.report { path, format: md|html }                                 -> { files }
+//!   export.spss { path, confirm? }                                          -> { files } or { needsConfirm, losses }
+//!   export.xlsx { path, confirm? }                                          -> { files } or { needsConfirm, losses }
+//!   export.lossCheck { format: csv-plain|spss|xlsx }                        -> { losses }
+//!   export.all                                                              -> { files }
+//!   replay.start { path, recipePath? }                                      -> ReplayState
+//!   replay.decide { decisions }                                             -> ReplayState
+//!   replay.accept { folder?, name? }                                        -> State
+//!   replay.cancel                                                           -> null
+//!   recipe.export { path }                                                  -> { files }
+
+pub mod project;
+
+use prismcodebook_core::export::{self, Provenance};
+use prismcodebook_core::formula;
+use prismcodebook_core::model::*;
+use prismcodebook_core::profile;
+use prismcodebook_core::recipe::{self, cell_text, describe_step, Decisions, Recipe, Run};
+use prismcodebook_core::report::{self, ReplayReport};
+use prismcodebook_core::steps::{describe_missing, StepKind};
+use prismcodebook_core::table::{self, ImportSpec, RawTable, SourceFormat, SourceVar};
+use prismcodebook_io::{self as io, ReadOptions};
+use project::{now, write_bytes, write_text, Project, ProjectFile, SourceEntry, PROJECT_FORMAT};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ApiError {
+    pub code: String,
+    pub message: String,
+}
+
+impl ApiError {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        ApiError { code: code.to_string(), message: message.into() }
+    }
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+impl From<String> for ApiError {
+    fn from(s: String) -> Self {
+        ApiError::new("failed", s)
+    }
+}
+
+type R<T> = Result<T, ApiError>;
+
+struct Loaded {
+    project: Project,
+    raw: RawTable,
+    ds: Dataset,
+    run: Run,
+}
+
+struct ReplaySession {
+    path: PathBuf,
+    format: SourceFormat,
+    raw: RawTable,
+    recipe: Recipe,
+    decisions: Decisions,
+    ds: Dataset,
+    run: Run,
+    updated: Recipe,
+    from_project: bool,
+}
+
+#[derive(Default)]
+pub struct Api {
+    loaded: Option<Loaded>,
+    replay: Option<ReplaySession>,
+}
+
+fn s_arg<'a>(a: &'a Value, k: &str) -> R<&'a str> {
+    a.get(k).and_then(|v| v.as_str()).ok_or_else(|| ApiError::new("args", format!("`{}` is required", k)))
+}
+
+fn opt_s(a: &Value, k: &str) -> Option<String> {
+    a.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string())
+}
+
+fn read_opts(a: &Value) -> ReadOptions {
+    ReadOptions {
+        delimiter: opt_s(a, "delimiter").and_then(|d| if d == "\\t" || d == "tab" { Some('\t') } else { d.chars().next() }),
+        encoding: opt_s(a, "encoding"),
+        sheet: opt_s(a, "sheet"),
+        header_row: a.get("headerRow").and_then(|v| v.as_u64()).map(|v| v as usize),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ColumnChoice {
+    name: String,
+    var_type: VarType,
+    #[serde(default)]
+    role: Role,
+    #[serde(default)]
+    level: Option<Level>,
+    #[serde(default)]
+    date_format: Option<String>,
+}
+
+impl Api {
+    pub fn new() -> Self {
+        Api::default()
+    }
+
+    pub fn call(&mut self, cmd: &str, args: Value) -> R<Value> {
+        let a = if args.is_null() { json!({}) } else { args };
+        match cmd {
+            "import.preview" => self.import_preview(&a),
+            "project.create" => self.project_create(&a),
+            "project.open" => {
+                let folder = PathBuf::from(s_arg(&a, "folder")?);
+                self.open(&folder)?;
+                self.state()
+            }
+            "project.close" => {
+                self.loaded = None;
+                self.replay = None;
+                Ok(Value::Null)
+            }
+            "project.state" => self.state(),
+            "data.page" => self.page(&a),
+            "variable.profile" => {
+                let l = self.l()?;
+                let id = s_arg(&a, "id")?;
+                let c = l.ds.col(id).ok_or_else(|| ApiError::new("args", format!("there is no variable {}", id)))?;
+                Ok(serde_json::to_value(profile::profile_var(&l.ds, c)).unwrap())
+            }
+            "profile.file" => Ok(serde_json::to_value(profile::profile(&self.l()?.ds)).unwrap()),
+            "formula.check" => {
+                let l = self.l()?;
+                let b = formula::bind(s_arg(&a, "text")?, &l.ds).map_err(|e| ApiError::new("formula", e))?;
+                Ok(json!({ "bound": b, "display": formula::display(&b, &l.ds) }))
+            }
+            "step.preview" => {
+                let kind = self.step_from(&a)?;
+                let l = self.l()?;
+                let p = recipe::preview(&l.ds, &kind, &l.project.recipe.next_step_id());
+                Ok(serde_json::to_value(p).unwrap())
+            }
+            "step.apply" => self.step_apply(&a),
+            "step.remove" => {
+                let id = s_arg(&a, "id")?.to_string();
+                let l = self.loaded.as_mut().ok_or_else(no_project)?;
+                let r = recipe::remove_step(&l.project.recipe, &l.raw, &id, &now()).map_err(|e| ApiError::new("step", e))?;
+                l.project.recipe = r;
+                l.project.save_recipe()?;
+                self.rerun()?;
+                self.state()
+            }
+            "step.note" => {
+                let id = s_arg(&a, "id")?.to_string();
+                let note = opt_s(&a, "note");
+                let l = self.loaded.as_mut().ok_or_else(no_project)?;
+                recipe::set_note(&mut l.project.recipe, &id, note, &now()).map_err(|e| ApiError::new("step", e))?;
+                l.project.save_recipe()?;
+                self.rerun()?;
+                self.state()
+            }
+            "export.csv" => self.export_csv(Path::new(s_arg(&a, "path")?)),
+            "export.dictionary" => self.export_dictionary(Path::new(s_arg(&a, "path")?), opt_s(&a, "format").as_deref().unwrap_or("json")),
+            "export.report" => self.export_report(Path::new(s_arg(&a, "path")?), opt_s(&a, "format").as_deref().unwrap_or("html")),
+            "export.spss" => self.export_spss(Path::new(s_arg(&a, "path")?), a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false)),
+            "export.xlsx" => self.export_xlsx(Path::new(s_arg(&a, "path")?), a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false)),
+            "export.lossCheck" => {
+                let l = self.l()?;
+                let losses = match s_arg(&a, "format")? {
+                    "spss" => io::spss::write(&l.ds, "", ("", "")).losses,
+                    "xlsx" => io::xlsx::write(&l.ds, &self.provenance()?)?.losses,
+                    "csv-plain" => plain_csv_losses(&l.ds),
+                    _ => vec![],
+                };
+                Ok(json!({ "losses": losses }))
+            }
+            "export.all" => self.export_all(),
+            "recipe.export" => {
+                let l = self.l()?;
+                let p = PathBuf::from(s_arg(&a, "path")?);
+                write_text(&p, &l.project.recipe.to_json())?;
+                Ok(json!({ "files": [p.display().to_string()] }))
+            }
+            "replay.start" => self.replay_start(&a),
+            "replay.decide" => {
+                let d: Decisions = serde_json::from_value(a.get("decisions").cloned().unwrap_or(json!({}))).map_err(|e| ApiError::new("args", format!("the decisions could not be read: {}", e)))?;
+                let s = self.replay.as_mut().ok_or_else(|| ApiError::new("replay", "no replay is in progress"))?;
+                s.decisions = d;
+                let (ds, run, updated) = recipe::run(&s.recipe, &s.raw, &s.decisions);
+                s.ds = ds;
+                s.run = run;
+                s.updated = updated;
+                self.replay_state()
+            }
+            "replay.accept" => self.replay_accept(&a),
+            "replay.cancel" => {
+                self.replay = None;
+                Ok(Value::Null)
+            }
+            "replay.state" => self.replay_state(),
+            _ => Err(ApiError::new("unknown", format!("there is no command `{}`", cmd))),
+        }
+    }
+
+    fn l(&self) -> R<&Loaded> {
+        self.loaded.as_ref().ok_or_else(no_project)
+    }
+
+    fn step_from(&self, a: &Value) -> R<StepKind> {
+        let l = self.l()?;
+        let mut kind: StepKind = serde_json::from_value(a.get("step").cloned().unwrap_or(Value::Null)).map_err(|e| ApiError::new("args", format!("the step could not be read: {}", e)))?;
+        match &mut kind {
+            StepKind::Compute { formula: f, .. } | StepKind::Flag { rule: f, .. } => {
+                *f = formula::bind(f, &l.ds).map_err(|e| ApiError::new("formula", e))?;
+            }
+            _ => {}
+        }
+        Ok(kind)
+    }
+
+    fn open(&mut self, folder: &Path) -> R<()> {
+        let project = Project::open(folder)?;
+        let bytes = project.source_bytes()?;
+        let _ = bytes;
+        let src = project.source().clone();
+        let read = io::read(&project.source_path(&src), src.format, &ReadOptions::from_spec(&project.recipe.import))?;
+        let (ds, run, _) = recipe::run(&project.recipe, &read.table, &Decisions::default());
+        self.loaded = Some(Loaded { project, raw: read.table, ds, run });
+        self.replay = None;
+        Ok(())
+    }
+
+    fn rerun(&mut self) -> R<()> {
+        let l = self.loaded.as_mut().ok_or_else(no_project)?;
+        let (ds, run, _) = recipe::run(&l.project.recipe, &l.raw, &Decisions::default());
+        l.ds = ds;
+        l.run = run;
+        Ok(())
+    }
+
+    fn import_preview(&self, a: &Value) -> R<Value> {
+        let path = PathBuf::from(s_arg(a, "path")?);
+        let format = io::detect_format(&path)?;
+        let read = io::read(&path, format, &read_opts(a))?;
+        let guesses = table::guess_columns(&read.table);
+        let n = read.table.n_rows.min(20);
+        let sample: Vec<Vec<String>> = (0..n).map(|r| read.table.columns.iter().map(|c| cell_text(c.data.get(r))).collect()).collect();
+        let cols: Vec<Value> = guesses
+            .iter()
+            .zip(read.table.columns.iter())
+            .map(|(g, c)| {
+                let mut v = serde_json::to_value(g).unwrap();
+                v["label"] = json!(c.label);
+                v["valueLabels"] = json!(c.value_labels.len());
+                v["missing"] = json!(describe_missing(&c.missing));
+                v
+            })
+            .collect();
+        Ok(json!({
+            "path": path.display().to_string(),
+            "format": format,
+            "delimiter": read.delimiter.map(|d| d.to_string()),
+            "encoding": read.encoding,
+            "sheet": read.sheet,
+            "sheets": read.sheets,
+            "multiHeader": read.multi_header,
+            "rows": read.table.n_rows,
+            "notes": read.table.notes,
+            "columns": cols,
+            "sample": sample,
+        }))
+    }
+
+    fn project_create(&mut self, a: &Value) -> R<Value> {
+        let folder = PathBuf::from(s_arg(a, "folder")?);
+        let name = opt_s(a, "name").unwrap_or_else(|| folder.file_name().and_then(|f| f.to_str()).unwrap_or("Codebook project").to_string());
+        let path = PathBuf::from(s_arg(a, "path")?);
+        if folder.join("project.json").exists() {
+            return Err(ApiError::new("exists", format!("{} already holds a project; open it instead", folder.display())));
+        }
+        if folder.exists() && std::fs::read_dir(&folder).map(|mut d| d.next().is_some()).unwrap_or(false) {
+            return Err(ApiError::new("exists", format!("{} is not empty; choose a new or empty folder for the project", folder.display())));
+        }
+        let format = io::detect_format(&path)?;
+        let opts = read_opts(a);
+        let read = io::read(&path, format, &opts)?;
+        let guesses = table::guess_columns(&read.table);
+        let mut spec = table::spec_from_guesses(format, &guesses);
+        spec.delimiter = read.delimiter;
+        spec.encoding = read.encoding.clone();
+        spec.sheet = read.sheet.clone();
+        spec.header_row = opts.header_row.unwrap_or(1);
+        if let Some(cs) = a.get("columns") {
+            let choices: Vec<ColumnChoice> = serde_json::from_value(cs.clone()).map_err(|e| ApiError::new("args", format!("the column choices could not be read: {}", e)))?;
+            apply_choices(&mut spec, &choices)?;
+        }
+        let ts = now();
+        std::fs::create_dir_all(&folder).map_err(|e| ApiError::new("io", format!("the folder could not be made: {}", e)))?;
+        let (entry, _) = Project::store_source(&folder, &path, "src1", format, &ts)?;
+        let recipe = Recipe::new(spec, &ts);
+        let project = Project {
+            folder: folder.clone(),
+            file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![entry], active_source: "src1".into() },
+            recipe,
+        };
+        project.save()?;
+        self.open(&folder)?;
+        self.state()
+    }
+
+    fn step_apply(&mut self, a: &Value) -> R<Value> {
+        let kind = self.step_from(a)?;
+        let note = opt_s(a, "note");
+        let l = self.loaded.as_mut().ok_or_else(no_project)?;
+        let outcome = recipe::add_step(&mut l.project.recipe, &mut l.ds, kind, note, &now()).map_err(|e| ApiError::new("step", e))?;
+        l.project.save_recipe()?;
+        self.rerun()?;
+        Ok(json!({ "outcome": outcome, "state": self.state()? }))
+    }
+
+    fn provenance(&self) -> R<Provenance> {
+        let l = self.l()?;
+        let s = l.project.source();
+        Ok(Provenance { source_file: s.file.trim_start_matches("source/").to_string(), source_sha256: s.sha256.clone(), source_bytes: s.bytes, imported: s.imported.clone(), recipe_version: l.project.recipe.version })
+    }
+
+    pub fn state(&self) -> R<Value> {
+        let l = match &self.loaded {
+            None => return Ok(json!({ "open": false })),
+            Some(l) => l,
+        };
+        let p = &l.project;
+        let steps: Vec<Value> = p
+            .recipe
+            .steps
+            .iter()
+            .map(|s| {
+                let log = l.run.steps.iter().find(|x| x.step == s.id);
+                json!({
+                    "id": s.id,
+                    "title": s.kind.type_name(),
+                    "description": describe_step(&s.kind, &l.ds),
+                    "note": s.note,
+                    "applied": s.applied,
+                    "status": s.status,
+                    "result": log.map(|x| serde_json::to_value(&x.result).unwrap()),
+                    "step": serde_json::to_value(&s.kind).unwrap(),
+                })
+            })
+            .collect();
+        let vars: Vec<Value> = l
+            .ds
+            .columns
+            .iter()
+            .map(|c| {
+                let v = &c.var;
+                json!({
+                    "id": v.id, "name": v.name, "originalName": v.original_name, "label": v.label,
+                    "type": v.var_type, "level": v.level, "role": v.role, "origin": v.origin,
+                    "valueLabels": v.value_labels, "missing": v.missing, "missingText": describe_missing(&v.missing),
+                    "scale": v.scale, "notes": v.notes, "explanation": export::explain(v),
+                })
+            })
+            .collect();
+        Ok(json!({
+            "open": true,
+            "name": p.file.name,
+            "folder": p.folder.display().to_string(),
+            "source": p.source(),
+            "sources": p.file.sources,
+            "rows": l.ds.n_rows(),
+            "sourceRows": l.raw.n_rows,
+            "recipe": { "version": p.recipe.version, "created": p.recipe.created, "steps": steps, "history": p.recipe.history, "nextStep": p.recipe.next_step_id(), "import": p.recipe.import },
+            "variables": vars,
+            "run": l.run,
+            "replay": self.replay.is_some(),
+        }))
+    }
+
+    fn page(&self, a: &Value) -> R<Value> {
+        let l = self.l()?;
+        let start = a.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let count = a.get("count").and_then(|v| v.as_u64()).unwrap_or(100).min(2000) as usize;
+        let ids: Option<Vec<String>> = a.get("columns").and_then(|v| serde_json::from_value(v.clone()).ok());
+        let cols: Vec<&Column> = match &ids {
+            Some(ids) => ids.iter().filter_map(|id| l.ds.col(id)).collect(),
+            None => l.ds.columns.iter().collect(),
+        };
+        let end = (start + count).min(l.ds.n_rows());
+        let mut rows = Vec::with_capacity(end.saturating_sub(start));
+        for r in start..end {
+            let cells: Vec<Value> = cols
+                .iter()
+                .map(|c| {
+                    let k = c.kind(r);
+                    let t = cell_text(c.data.get(r));
+                    match k {
+                        CellKind::Valid => json!(t),
+                        CellKind::DeclaredMissing => json!({ "v": t, "k": "d" }),
+                        CellKind::SystemMissing => match c.sys_reasons.get(&r) {
+                            Some(reason) => json!({ "v": "", "k": "s", "r": reason }),
+                            None => Value::Null,
+                        },
+                    }
+                })
+                .collect();
+            rows.push(json!({ "row": l.ds.rows[r], "cells": cells }));
+        }
+        Ok(json!({ "start": start, "total": l.ds.n_rows(), "columns": cols.iter().map(|c| c.var.id.clone()).collect::<Vec<_>>(), "rows": rows }))
+    }
+
+    fn export_csv(&self, path: &Path) -> R<Value> {
+        let l = self.l()?;
+        write_text(path, &export::canonical_csv(&l.ds))?;
+        let side = sidecar(path);
+        let d = export::dictionary(&l.ds, &self.provenance()?);
+        write_text(&side, &export::dictionary_json(&d))?;
+        Ok(json!({ "files": [path.display().to_string(), side.display().to_string()] }))
+    }
+
+    fn export_dictionary(&self, path: &Path, fmt: &str) -> R<Value> {
+        let l = self.l()?;
+        let d = export::dictionary(&l.ds, &self.provenance()?);
+        let text = match fmt {
+            "json" => export::dictionary_json(&d),
+            "csv" => export::dictionary_table_csv(&d),
+            "html" => export::dictionary_html(&d, &format!("{}: dictionary", l.project.file.name)),
+            other => return Err(ApiError::new("args", format!("`{}` is not a dictionary format (json, csv, html)", other))),
+        };
+        write_text(path, &text)?;
+        Ok(json!({ "files": [path.display().to_string()] }))
+    }
+
+    fn report_md(&self) -> R<String> {
+        let l = self.l()?;
+        Ok(report::cleaning_report_md(&l.project.recipe, &l.run, &l.ds, &self.provenance()?, &format!("{}: cleaning report", l.project.file.name)))
+    }
+
+    fn export_report(&self, path: &Path, fmt: &str) -> R<Value> {
+        let l = self.l()?;
+        let md = self.report_md()?;
+        let text = match fmt {
+            "md" | "markdown" => md,
+            "html" => report::md_to_html(&md, &format!("{}: cleaning report", l.project.file.name)),
+            other => return Err(ApiError::new("args", format!("`{}` is not a report format (md, html)", other))),
+        };
+        write_text(path, &text)?;
+        Ok(json!({ "files": [path.display().to_string()] }))
+    }
+
+    fn export_spss(&self, path: &Path, confirm: bool) -> R<Value> {
+        let l = self.l()?;
+        let ts = now();
+        let created = spss_stamp(&ts);
+        let out = io::spss::write(&l.ds, &l.project.file.name, (&created.0, &created.1));
+        let mut warn = out.losses.clone();
+        for (a, b) in &out.renamed {
+            warn.push(format!("`{}` will be named `{}` to meet SPSS naming rules.", a, b));
+        }
+        if !warn.is_empty() && !confirm {
+            return Ok(json!({ "needsConfirm": true, "losses": warn }));
+        }
+        write_bytes(path, &out.bytes)?;
+        let side = sidecar(path);
+        write_text(&side, &export::dictionary_json(&export::dictionary(&l.ds, &self.provenance()?)))?;
+        Ok(json!({ "files": [path.display().to_string(), side.display().to_string()], "losses": warn }))
+    }
+
+    fn export_xlsx(&self, path: &Path, confirm: bool) -> R<Value> {
+        let out = io::xlsx::write(&self.l()?.ds, &self.provenance()?)?;
+        if !out.losses.is_empty() && !confirm {
+            return Ok(json!({ "needsConfirm": true, "losses": out.losses }));
+        }
+        write_bytes(path, &out.bytes)?;
+        Ok(json!({ "files": [path.display().to_string()], "losses": out.losses }))
+    }
+
+    fn export_all(&self) -> R<Value> {
+        let l = self.l()?;
+        let dir = l.project.folder.join("exports");
+        let mut files: Vec<String> = Vec::new();
+        let mut add = |v: Value| {
+            if let Some(a) = v.get("files").and_then(|f| f.as_array()) {
+                for f in a {
+                    files.push(f.as_str().unwrap_or_default().to_string());
+                }
+            }
+        };
+        add(self.export_csv(&dir.join("clean.csv"))?);
+        add(self.export_dictionary(&dir.join("dictionary.csv"), "csv")?);
+        add(self.export_dictionary(&dir.join("dictionary.html"), "html")?);
+        add(self.export_report(&dir.join("cleaning-report.md"), "md")?);
+        add(self.export_report(&dir.join("cleaning-report.html"), "html")?);
+        let rp = dir.join("recipe.json");
+        write_text(&rp, &l.project.recipe.to_json())?;
+        files.push(rp.display().to_string());
+        Ok(json!({ "files": files }))
+    }
+
+    fn replay_start(&mut self, a: &Value) -> R<Value> {
+        let path = PathBuf::from(s_arg(a, "path")?);
+        let (recipe, from_project) = match opt_s(a, "recipePath") {
+            Some(rp) => (Recipe::from_json(&std::fs::read_to_string(&rp).map_err(|e| ApiError::new("io", format!("the recipe could not be read: {}", e)))?)?, false),
+            None => (self.l()?.project.recipe.clone(), true),
+        };
+        let format = io::detect_format(&path)?;
+        // The new wave is read with the recipe's header row and sheet; delimiter and encoding are detected again.
+        let opts = ReadOptions { delimiter: None, encoding: None, sheet: recipe.import.sheet.clone(), header_row: Some(recipe.import.header_row) };
+        let read = io::read(&path, format, &opts).or_else(|e| if opts.sheet.is_some() { io::read(&path, format, &ReadOptions { sheet: None, ..opts.clone() }) } else { Err(e) })?;
+        let (ds, run, updated) = recipe::run(&recipe, &read.table, &Decisions::default());
+        self.replay = Some(ReplaySession { path, format, raw: read.table, recipe, decisions: Decisions::default(), ds, run, updated, from_project });
+        self.replay_state()
+    }
+
+    fn replay_state(&self) -> R<Value> {
+        let s = self.replay.as_ref().ok_or_else(|| ApiError::new("replay", "no replay is in progress"))?;
+        let steps: Vec<Value> = s
+            .recipe
+            .steps
+            .iter()
+            .map(|st| {
+                let log = s.run.steps.iter().find(|x| x.step == st.id);
+                json!({
+                    "id": st.id, "title": st.kind.type_name(), "description": describe_step(&st.kind, &s.ds),
+                    "step": serde_json::to_value(&st.kind).unwrap(), "expects": st.expects,
+                    "log": log,
+                })
+            })
+            .collect();
+        let columns: Vec<String> = s.raw.columns.iter().map(|c| c.name.clone()).collect();
+        Ok(json!({
+            "path": s.path.display().to_string(),
+            "recipeVersion": s.recipe.version,
+            "complete": s.run.complete(),
+            "stoppedAt": s.run.stopped_at,
+            "run": s.run,
+            "steps": steps,
+            "decisions": s.decisions,
+            "columns": columns,
+            "rows": s.ds.n_rows(),
+            "fromProject": s.from_project,
+        }))
+    }
+
+    fn replay_accept(&mut self, a: &Value) -> R<Value> {
+        let s = self.replay.as_ref().ok_or_else(|| ApiError::new("replay", "no replay is in progress"))?;
+        if !s.run.complete() {
+            return Err(ApiError::new("replay", format!("the replay stopped at step {}; map the column, update the step or skip it first", s.run.stopped_at.clone().unwrap_or_default())));
+        }
+        let ts = now();
+        let mut updated = s.updated.clone();
+        recipe::record_decisions(&mut updated, s.recipe.version, &s.decisions, &ts, &s.ds);
+        let mut rep = ReplayReport {
+            date: ts.clone(),
+            source_file: s.path.file_name().and_then(|f| f.to_str()).unwrap_or("").to_string(),
+            source_sha256: String::new(),
+            recipe_version_in: s.recipe.version,
+            recipe_version_out: updated.version,
+            complete: true,
+            run: s.run.clone(),
+            decisions: s.decisions.clone(),
+        };
+        let path = s.path.clone();
+        let format = s.format;
+        let from_project = s.from_project;
+        let folder = if from_project {
+            self.l()?.project.folder.clone()
+        } else {
+            let f = PathBuf::from(s_arg(a, "folder")?);
+            if f.join("project.json").exists() || (f.exists() && std::fs::read_dir(&f).map(|mut d| d.next().is_some()).unwrap_or(false)) {
+                return Err(ApiError::new("exists", format!("{} is not empty; choose a new or empty folder for the project", f.display())));
+            }
+            std::fs::create_dir_all(&f).map_err(|e| ApiError::new("io", format!("the folder could not be made: {}", e)))?;
+            f
+        };
+        let mut project = if from_project {
+            let l = self.loaded.take().unwrap();
+            l.project
+        } else {
+            let name = opt_s(a, "name").unwrap_or_else(|| folder.file_name().and_then(|f| f.to_str()).unwrap_or("Codebook project").to_string());
+            Project { folder: folder.clone(), file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![], active_source: String::new() }, recipe: updated.clone() }
+        };
+        let id = format!("src{}", project.file.sources.len() + 1);
+        let (entry, _): (SourceEntry, _) = Project::store_source(&folder, &path, &id, format, &ts)?;
+        rep.source_sha256 = entry.sha256.clone();
+        project.file.sources.push(entry);
+        project.file.active_source = id;
+        project.recipe = updated;
+        project.save()?;
+        let md = report::replay_report_md(&rep, &project.recipe, &self.replay.as_ref().unwrap().ds);
+        let stamp = ts.replace([':', '-'], "").replace('T', "-").trim_end_matches('Z').to_string();
+        let base = folder.join("replays").join(format!("replay-{}-v{}", stamp, rep.recipe_version_in));
+        write_text(&base.with_extension("md"), &md)?;
+        write_text(&base.with_extension("json"), &(serde_json::to_string_pretty(&rep).unwrap() + "\n"))?;
+        self.replay = None;
+        self.open(&folder)?;
+        self.state()
+    }
+}
+
+fn apply_choices(spec: &mut ImportSpec, choices: &[ColumnChoice]) -> R<()> {
+    for ch in choices {
+        let sv: &mut SourceVar = spec.columns.iter_mut().find(|c| c.original_name == ch.name).ok_or_else(|| ApiError::new("args", format!("the file has no column `{}`", ch.name)))?;
+        sv.var_type = ch.var_type;
+        sv.role = ch.role;
+        if ch.level.is_some() {
+            sv.level = ch.level;
+        }
+        if ch.var_type == VarType::Date {
+            let f = ch.date_format.clone().ok_or_else(|| ApiError::new("args", format!("confirm the date format for `{}`", ch.name)))?;
+            sv.date_format = Some(f);
+        } else {
+            sv.date_format = None;
+        }
+    }
+    Ok(())
+}
+
+fn sidecar(path: &Path) -> PathBuf {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("data");
+    path.with_file_name(format!("{}.dictionary.json", stem))
+}
+
+fn no_project() -> ApiError {
+    ApiError::new("noproject", "open or create a project first")
+}
+
+/// What a CSV without its sidecar dictionary cannot say.
+fn plain_csv_losses(ds: &Dataset) -> Vec<String> {
+    let mut out = Vec::new();
+    let decl: Vec<String> = ds.columns.iter().filter(|c| !c.var.missing.codes.is_empty() || c.var.missing.range.is_some()).map(|c| format!("`{}` ({})", c.var.name, describe_missing(&c.var.missing))).collect();
+    if !decl.is_empty() {
+        out.push(format!("A CSV file cannot mark declared missing codes; they will read as ordinary values: {}.", decl.join(", ")));
+    }
+    if ds.columns.iter().any(|c| !c.var.value_labels.is_empty()) {
+        out.push("Value labels will not be in the file.".into());
+    }
+    if ds.columns.iter().any(|c| c.var.missing.blank == BlankRule::Valid) {
+        out.push("Blank cells cannot show whether they are system missing or a valid empty answer.".into());
+    }
+    out
+}
+
+fn spss_stamp(iso: &str) -> (String, String) {
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let y = iso.get(2..4).unwrap_or("00");
+    let m: usize = iso.get(5..7).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let d = iso.get(8..10).unwrap_or("01");
+    let t = iso.get(11..19).unwrap_or("00:00:00");
+    (format!("{} {} {}", d, months[(m.max(1) - 1).min(11)], y), t.to_string())
+}
 

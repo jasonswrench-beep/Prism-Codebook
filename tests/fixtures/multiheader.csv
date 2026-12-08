@@ -1,0 +1,6 @@
+ResponseId,Q1,Q2_1,Q2_2,Q3
+Response ID,How satisfied are you with your team?,Trust - My manager,Trust - My coworkers,"Age, in years"
+"{""ImportId"":""_recordId""}","{""ImportId"":""QID1""}","{""ImportId"":""QID2_1""}","{""ImportId"":""QID2_2""}","{""ImportId"":""QID3_TEXT""}"
+R_0001,4,5,3,34
+R_0002,2,,4,51
+R_0003,5,4,4,

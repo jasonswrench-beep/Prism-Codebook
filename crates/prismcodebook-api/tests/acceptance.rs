@@ -1,0 +1,307 @@
+//! The acceptance tests of the specification, run through the same command layer the window uses, on the synthetic
+//! survey in tests/fixtures (made by tools/make_fixtures.py).
+
+use prismcodebook_api::Api;
+use serde_json::{json, Value};
+use std::path::Path;
+
+fn fixture(name: &str) -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name).display().to_string()
+}
+
+fn call(api: &mut Api, cmd: &str, args: Value) -> Value {
+    api.call(cmd, args).unwrap_or_else(|e| panic!("{} failed: {}", cmd, e.message))
+}
+
+fn var_id(state: &Value, name: &str) -> String {
+    state["variables"].as_array().unwrap().iter().find(|v| v["name"] == name).unwrap_or_else(|| panic!("no variable {}", name))["id"].as_str().unwrap().to_string()
+}
+
+fn ids(state: &Value, names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| var_id(state, n)).collect()
+}
+
+const TRUST: [&str; 5] = ["trust_1", "trust_2", "trust_3", "trust_4", "trust_5"];
+const SAT: [&str; 4] = ["sat_1", "sat_2", "sat_3", "sat_4"];
+
+/// The core scenario: import wave 1, declare 99 missing, reverse code three items, build two scale scores, flag
+/// speeders.
+fn build_wave1(dir: &Path) -> (Api, Value) {
+    let mut api = Api::new();
+    let folder = dir.join("study");
+    let s = call(&mut api, "project.create", json!({ "folder": folder, "name": "Synthetic study", "path": fixture("wave1.csv") }));
+    let items: Vec<String> = ids(&s, &[&TRUST[..], &SAT[..]].concat());
+    call(&mut api, "step.apply", json!({ "step": { "type": "setMissing", "vars": items, "codes": [{ "value": 99, "meaning": "Prefer not to answer" }] } }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "setValueLabels", "vars": items, "labels": [
+        { "value": 1, "label": "Strongly disagree" }, { "value": 2, "label": "Disagree" }, { "value": 3, "label": "Neither" },
+        { "value": 4, "label": "Agree" }, { "value": 5, "label": "Strongly agree" }, { "value": 99, "label": "Prefer not to answer" } ] } }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "reverseCode", "vars": ids(&s, &["trust_2", "trust_4", "sat_3"]), "min": 1, "max": 5 }, "note": "Negatively worded items" }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "scaleScore", "name": "trust", "label": "Trust (mean)", "items": ids(&s, &TRUST), "method": "mean", "minAnswered": 4 } }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "scaleScore", "name": "satisfaction", "label": "Satisfaction (mean)", "items": ids(&s, &SAT), "method": "mean", "minAnswered": 3 } }));
+    let out = call(&mut api, "step.apply", json!({ "step": { "type": "flag", "name": "speeder", "label": "Finished in under two minutes", "rule": "duration_sec < 120" } }));
+    (api, out["state"].clone())
+}
+
+fn read_csv(path: &Path) -> Vec<Vec<String>> {
+    let t = std::fs::read_to_string(path).unwrap();
+    prismcodebook_io::csv::parse(&t, ',').into_iter().filter(|r| !(r.len() == 1 && r[0].is_empty())).collect()
+}
+
+fn column(rows: &[Vec<String>], name: &str) -> Vec<String> {
+    let k = rows[0].iter().position(|h| h == name).unwrap_or_else(|| panic!("no column {}", name));
+    rows[1..].iter().map(|r| r[k].clone()).collect()
+}
+
+#[test]
+fn acceptance_respondent_0017_reverse_code_missing_dictionary_and_byte_identical_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    // 0017 stays text through import.
+    let id = state["variables"].as_array().unwrap().iter().find(|v| v["name"] == "RespondentID").unwrap();
+    assert_eq!(id["type"], "text");
+    assert_eq!(id["role"], "identifier");
+
+    let out = dir.path().join("run1").join("clean.csv");
+    call(&mut api, "export.csv", json!({ "path": out }));
+    let rows = read_csv(&out);
+    let rid = column(&rows, "RespondentID");
+    let k = rid.iter().position(|x| x == "0017").expect("0017 keeps its leading zeros in the CSV");
+    // Reverse coding: 0017 answered trust_2 = 1 and trust_4 = 2.
+    assert_eq!(column(&rows, "trust_2")[k], "5");
+    assert_eq!(column(&rows, "trust_4")[k], "4");
+    // 99 stays in the data and is left out of the score: (4 + 5 + 4 + 4) / 4 answered items, with 4 the minimum.
+    assert_eq!(column(&rows, "trust_5")[k], "99");
+    assert_eq!(column(&rows, "trust")[k], "4.25");
+    // Every 1 to 5 answer of a reversed item was mapped x -> 6 - x; 99 and blanks untouched.
+    let src = read_csv(Path::new(&fixture("wave1.csv")));
+    for name in ["trust_2", "trust_4", "sat_3"] {
+        for (a, b) in column(&src, name).iter().zip(column(&rows, name).iter()) {
+            match a.as_str() {
+                "" | "99" => assert_eq!(a, b),
+                v => assert_eq!(b, &(6 - v.parse::<i32>().unwrap()).to_string()),
+            }
+        }
+    }
+
+    // The dictionary explains all three choices in plain language.
+    let dict = dir.path().join("run1").join("clean.dictionary.json");
+    let d: Value = serde_json::from_str(&std::fs::read_to_string(&dict).unwrap()).unwrap();
+    let explain = |name: &str| -> String {
+        d["variables"].as_array().unwrap().iter().find(|v| v["name"] == name).unwrap()["explanation"].as_array().unwrap().iter().map(|e| e.as_str().unwrap().to_string()).collect::<Vec<_>>().join(" ")
+    };
+    let e = explain("RespondentID");
+    assert!(e.contains("Imported as text") && e.contains("0017") && e.contains("leading zeros"), "{}", e);
+    let e = explain("trust_2");
+    assert!(e.contains("99 (Prefer not to answer) is declared a missing response code") && e.contains("left out of calculations"), "{}", e);
+    assert!(e.contains("Reverse coded on the 1 to 5 scale: 1 became 5, 2 became 4, 3 stayed 3, 4 became 2, 5 became 1"), "{}", e);
+    let e = explain("trust");
+    assert!(e.contains("Mean of trust_1, trust_2, trust_3, trust_4, and trust_5, computed when at least 4 of the 5 items have a valid answer") && e.contains("99 (Prefer not to answer)") && e.contains("do not count as answers"), "{}", e);
+
+    // The same source and recipe give the same CSV, byte for byte: after reopening the project...
+    let first = std::fs::read(&out).unwrap();
+    let mut again = Api::new();
+    call(&mut again, "project.open", json!({ "folder": dir.path().join("study") }));
+    let out2 = dir.path().join("run2").join("clean.csv");
+    call(&mut again, "export.csv", json!({ "path": out2 }));
+    assert_eq!(first, std::fs::read(&out2).unwrap());
+    // ...and when the recipe is replayed on the same source in a new project.
+    let recipe = dir.path().join("recipe.json");
+    call(&mut again, "recipe.export", json!({ "path": recipe }));
+    let mut fresh = Api::new();
+    let r = call(&mut fresh, "replay.start", json!({ "path": fixture("wave1.csv"), "recipePath": recipe }));
+    assert_eq!(r["complete"], true, "{}", r);
+    call(&mut fresh, "replay.accept", json!({ "folder": dir.path().join("replayed") }));
+    let out3 = dir.path().join("run3").join("clean.csv");
+    call(&mut fresh, "export.csv", json!({ "path": out3 }));
+    assert_eq!(first, std::fs::read(&out3).unwrap());
+    // Canonical form: no byte order mark, line feeds only.
+    assert!(!first.starts_with(&[0xEF, 0xBB, 0xBF]));
+    assert!(!first.contains(&b'\r'));
+    assert!(first.ends_with(b"\n"));
+}
+
+#[test]
+fn acceptance_changed_response_scale_stops_reverse_coding() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    let r = call(&mut api, "replay.start", json!({ "path": fixture("wave2_scale7.csv") }));
+    assert_eq!(r["complete"], false);
+    let reverse = state["recipe"]["steps"].as_array().unwrap().iter().find(|s| s["title"] == "Reverse code").unwrap()["id"].clone();
+    assert_eq!(r["stoppedAt"], reverse);
+    let log = r["run"]["steps"].as_array().unwrap().iter().find(|s| s["step"] == reverse).unwrap();
+    assert_eq!(log["result"], "stopped");
+    let diff = &log["diffs"][0];
+    assert_eq!(diff["what"], "response scale changed");
+    assert_eq!(diff["var"], var_id(&state, "trust_2"));
+    assert!(diff["found"].as_str().unwrap().contains("7"), "{}", diff);
+    // Earlier steps were reproduced; later ones were not run.
+    let results: Vec<&str> = r["run"]["steps"].as_array().unwrap().iter().map(|s| s["result"].as_str().unwrap()).collect();
+    assert_eq!(results, vec!["reproduced", "reproduced", "stopped", "notRun", "notRun", "notRun"]);
+    // Accepting is refused until the user decides.
+    assert!(api.call("replay.accept", json!({})).is_err());
+    // Skipping the step is a decision, recorded in a new recipe version.
+    let r = call(&mut api, "replay.decide", json!({ "decisions": { "skips": [{ "step": reverse, "reason": "trust_2 was asked on a 1 to 7 scale in wave 2" }] } }));
+    assert_eq!(r["complete"], true);
+    let s = call(&mut api, "replay.accept", json!({}));
+    assert_eq!(s["recipe"]["version"], state["recipe"]["version"].as_u64().unwrap() + 1);
+    let last = s["recipe"]["history"].as_array().unwrap().last().unwrap()["summary"].as_str().unwrap().to_string();
+    assert!(last.contains("skipped") && last.contains("1 to 7"), "{}", last);
+    let replays: Vec<_> = std::fs::read_dir(dir.path().join("study").join("replays")).unwrap().collect();
+    assert_eq!(replays.len(), 2, "a Markdown and a JSON replay report");
+}
+
+#[test]
+fn rename_in_a_new_wave_is_resolved_through_a_mapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    let t4 = var_id(&state, "trust_4");
+    let r = call(&mut api, "replay.start", json!({ "path": fixture("wave2_renamed.csv") }));
+    assert_eq!(r["complete"], false);
+    let un = &r["run"]["import"]["unmatched"][0];
+    assert_eq!(un["id"], t4);
+    assert_eq!(un["candidates"][0], "trust4");
+    assert_eq!(r["run"]["import"]["newColumns"][0], "trust4");
+    let r = call(&mut api, "replay.decide", json!({ "decisions": { "mappings": [{ "id": t4, "column": "trust4" }] } }));
+    assert_eq!(r["complete"], true, "{}", r["run"]);
+    let s = call(&mut api, "replay.accept", json!({}));
+    let v = s["recipe"]["version"].as_u64().unwrap();
+    assert_eq!(v, state["recipe"]["version"].as_u64().unwrap() + 1);
+    let col = s["recipe"]["import"]["columns"].as_array().unwrap().iter().find(|c| c["id"] == t4).unwrap().clone();
+    assert_eq!(col["aliases"], json!(["trust4"]));
+    let last = s["recipe"]["history"].as_array().unwrap().last().unwrap()["summary"].as_str().unwrap().to_string();
+    assert!(last.contains("column `trust4` mapped to variable `trust_4`"), "{}", last);
+    // The variable keeps its ID and name, and the stored recipe version file exists.
+    assert_eq!(var_id(&s, "trust_4"), t4);
+    assert!(dir.path().join("study").join("recipe-versions").join(format!("recipe-v{:04}.json", v)).exists());
+    assert_eq!(s["sources"].as_array().unwrap().len(), 2);
+    // A later wave with the same new name now matches without asking.
+    let r = call(&mut api, "replay.start", json!({ "path": fixture("wave2_renamed.csv") }));
+    assert_eq!(r["complete"], true);
+}
+
+#[test]
+fn a_filter_flags_first_and_removal_is_a_separate_recorded_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    let flag = var_id(&state, "speeder");
+    let src = read_csv(Path::new(&fixture("wave1.csv")));
+    let fast = column(&src, "duration_sec").iter().filter(|d| d.parse::<f64>().unwrap() < 120.0).count();
+    assert!(fast > 0);
+    assert_eq!(state["rows"], 200, "flagging removes no row");
+    let p = call(&mut api, "step.preview", json!({ "step": { "type": "excludeFlagged", "flag": flag } }));
+    assert_eq!(p["rowsRemoved"], fast);
+    let out = call(&mut api, "step.apply", json!({ "step": { "type": "excludeFlagged", "flag": flag }, "note": "Speeders excluded before analysis" }));
+    let s = &out["state"];
+    assert_eq!(s["rows"], 200 - fast);
+    assert_eq!(s["sourceRows"], 200);
+    let steps = s["recipe"]["steps"].as_array().unwrap();
+    assert_eq!(steps[steps.len() - 2]["title"], "Flag rows");
+    assert_eq!(steps[steps.len() - 1]["title"], "Exclude flagged rows");
+    // The source copy in the project is untouched and read-only.
+    let src_path = dir.path().join("study").join("source").join("wave1.csv");
+    assert_eq!(std::fs::read(&src_path).unwrap(), std::fs::read(fixture("wave1.csv")).unwrap());
+    assert!(std::fs::metadata(&src_path).unwrap().permissions().readonly());
+}
+
+#[test]
+fn spss_round_trip_and_loss_warnings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    // A plain CSV cannot mark 99 as missing: the warning lists it.
+    let l = call(&mut api, "export.lossCheck", json!({ "format": "csv-plain" }));
+    let text = l["losses"].to_string();
+    assert!(text.contains("declared missing") && text.contains("99 (Prefer not to answer)"), "{}", text);
+    // SPSS has no system missing for text: writing asks first and lists what is lost.
+    let sav = dir.path().join("out").join("clean.sav");
+    let r = call(&mut api, "export.spss", json!({ "path": sav }));
+    assert_eq!(r["needsConfirm"], true);
+    assert!(r["losses"].to_string().contains("system-missing text"), "{}", r);
+    assert!(!sav.exists());
+    call(&mut api, "export.spss", json!({ "path": sav, "confirm": true }));
+    let raw = prismcodebook_io::spss::read(&sav).unwrap();
+    assert_eq!(raw.n_rows, 200);
+    for v in state["variables"].as_array().unwrap() {
+        let c = raw.columns.iter().find(|c| c.name == v["name"].as_str().unwrap()).unwrap_or_else(|| panic!("{} is not in the SPSS file", v["name"]));
+        assert_eq!(c.label, v["label"].as_str().unwrap(), "label of {}", v["name"]);
+        assert_eq!(serde_json::to_value(&c.value_labels).unwrap(), v["valueLabels"], "value labels of {}", v["name"]);
+        assert_eq!(serde_json::to_value(&c.missing.codes).unwrap(), v["missing"]["codes"], "missing codes of {}", v["name"]);
+        assert_eq!(serde_json::to_value(c.level).unwrap(), v["level"], "level of {}", v["name"]);
+    }
+    let rid = raw.columns.iter().find(|c| c.name == "RespondentID").unwrap();
+    assert!((0..raw.n_rows).any(|r| rid.data.get(r) == prismcodebook_core::CellRef::Text("0017")));
+    // Excel too, with a dictionary sheet.
+    let x = dir.path().join("out").join("clean.xlsx");
+    call(&mut api, "export.xlsx", json!({ "path": x, "confirm": true }));
+    assert_eq!(prismcodebook_io::excel::sheet_names(&x).unwrap(), vec!["Data", "Variables", "Value labels"]);
+    // And a whole SPSS file imports as a new project with labels carried in.
+    let mut api2 = Api::new();
+    let s2 = call(&mut api2, "project.create", json!({ "folder": dir.path().join("from-sav"), "path": sav }));
+    let t2 = s2["variables"].as_array().unwrap().iter().find(|v| v["name"] == "trust_2").unwrap();
+    assert_eq!(t2["missing"]["codes"][0]["value"], 99.0);
+    assert_eq!(t2["missing"]["codes"][0]["meaning"], "Prefer not to answer");
+    assert_eq!(t2["scale"]["reversed"], true);
+}
+
+#[test]
+fn multi_header_layout_gives_names_and_labels() {
+    let api = Api::new();
+    let p = api_preview(api, &fixture("multiheader.csv"));
+    assert_eq!(p["multiHeader"], true);
+    assert_eq!(p["rows"], 3);
+    let cols = p["columns"].as_array().unwrap();
+    let names: Vec<&str> = cols.iter().map(|c| c["name"].as_str().unwrap()).collect();
+    let labels: Vec<&str> = cols.iter().map(|c| c["label"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["ResponseId", "Q1", "Q2_1", "Q2_2", "Q3"]);
+    assert_eq!(labels, vec!["Response ID", "How satisfied are you with your team?", "Trust - My manager", "Trust - My coworkers", "Age, in years"]);
+    assert_eq!(cols[0]["role"], "identifier");
+    assert_eq!(cols[1]["varType"], "numeric");
+}
+
+fn api_preview(mut api: Api, path: &str) -> Value {
+    call(&mut api, "import.preview", json!({ "path": path }))
+}
+
+/// Profile counts and scale scores, checked against an independent computation from the raw file (the same rules
+/// written plainly: 99 and blanks excluded, mean over answered items, a minimum number answered).
+#[test]
+fn profile_counts_and_scale_scores_match_an_independent_computation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    let src = read_csv(Path::new(&fixture("wave1.csv")));
+    for name in TRUST.iter().chain(SAT.iter()) {
+        let col = column(&src, name);
+        let p = call(&mut api, "variable.profile", json!({ "id": var_id(&state, name) }));
+        assert_eq!(p["declaredMissing"], col.iter().filter(|v| *v == "99").count(), "{}", name);
+        assert_eq!(p["systemMissing"], col.iter().filter(|v| v.is_empty()).count(), "{}", name);
+        assert_eq!(p["valid"], col.iter().filter(|v| !v.is_empty() && *v != "99").count(), "{}", name);
+    }
+    let out = dir.path().join("x.csv");
+    call(&mut api, "export.csv", json!({ "path": out }));
+    let rows = read_csv(&out);
+    let rev = ["trust_2", "trust_4", "sat_3"];
+    for (scale, items, min) in [("trust", &TRUST[..], 4usize), ("satisfaction", &SAT[..], 3usize)] {
+        let got = column(&rows, scale);
+        for (r, g) in got.iter().enumerate() {
+            let mut vals = Vec::new();
+            for it in items {
+                let v = &column(&src, it)[r];
+                if v.is_empty() || v == "99" {
+                    continue;
+                }
+                let x: f64 = v.parse().unwrap();
+                vals.push(if rev.contains(it) { 6.0 - x } else { x });
+            }
+            if vals.len() < min {
+                assert_eq!(g, "", "row {} of {}", r + 1, scale);
+            } else {
+                let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+                assert!((g.parse::<f64>().unwrap() - mean).abs() < 1e-12, "row {} of {}: {} vs {}", r + 1, scale, g, mean);
+            }
+        }
+    }
+    let fp = call(&mut api, "profile.file", json!({}));
+    // One repeated ID, and the ID of the exactly duplicated row.
+    assert_eq!(fp["duplicateIds"].as_array().unwrap().len(), 2);
+    assert_eq!(fp["duplicateRows"].as_array().unwrap().len(), 1);
+}
+

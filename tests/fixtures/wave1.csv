@@ -1,0 +1,201 @@
+RespondentID,duration_sec,age,gender,trust_1,trust_2,trust_3,trust_4,trust_5,sat_1,sat_2,sat_3,sat_4,attn_check,contact,channels,comment
+0001,1225,34,1,1,,1,,2,4,99,1,,4,,email;phone;post,Fine overall
+0002,653,53,9,3,3,1,4,3,1,4,2,5,4,,,
+0003,865,48,1,3,3,,3,4,3,3,5,4,4,,email;text;post,"Too many meetings, not enough time"
+0004,1053,18,3,2,4,4,4,99,4,2,3,4,4,,text;post,"More training, please"
+0005,1030,39,1,3,5,3,99,4,4,1,4,3,4,,phone,
+0006,204,37,9,4,4,1,3,3,3,4,,3,4,,phone;post,No comment
+0007,605,53,2,1,2,99,1,2,3,2,1,1,4,,phone,"More training, please"
+0008,1319,22,3,3,2,2,2,99,2,1,2,1,4,,text;post,"Great team, ""mostly"""
+0009,265,19,1,3,2,2,2,4,2,2,4,3,4,person9@example.org,text,The survey was long
+0010,744,69,3,3,2,,99,4,3,3,2,2,4,,email;phone,
+0011,125,57,9,4,2,4,3,2,3,5,4,4,4,,email;text;post,Fine overall
+0012,75,59,1,3,2,1,1,1,2,4,2,3,4,,email;phone;post,No comment
+0013,1226,49,9,1,3,2,2,1,1,3,1,1,4,,email;phone;text,The survey was long
+0014,835,,2,1,99,2,3,3,1,2,2,2,4,person14@example.org,email;phone,"Too many meetings, not enough time"
+0015,1232,61,2,3,2,4,4,3,3,1,4,2,4,,text,"Too many meetings, not enough time"
+0016,1449,43,2,2,1,1,1,2,1,2,4,1,1,,email;phone;post,"Great team, ""mostly"""
+0017,300,62,1,4,1,4,2,99,2,1,2,1,4,,,No comment
+0018,944,35,2,4,2,2,3,3,3,2,5,,4,,phone;text;post,
+0019,1478,32,1,5,4,4,5,,99,4,3,4,4,,,No comment
+0020,326,37,1,99,3,99,3,3,2,2,5,4,4,,,"More training, please"
+0021,905,52,1,4,5,5,4,3,4,3,2,4,4,,email;phone;text,"More training, please"
+0022,326,25,9,5,4,5,3,3,2,4,4,4,3,,phone;text,"More training, please"
+0023,1125,27,2,4,4,5,4,3,4,2,5,3,4,,email,
+0024,1329,52,9,3,3,3,3,3,4,2,1,2,4,,email;post,
+0025,1149,49,1,4,99,3,4,4,5,4,5,2,4,,email;phone;text,The survey was long
+0026,79,54,1,5,3,3,5,3,5,,5,3,4,,phone;text;post,"Great team, ""mostly"""
+0027,1066,45,1,3,3,2,99,1,2,2,3,1,4,,,Fine overall
+0028,1379,60,1,4,4,4,5,2,4,4,4,4,4,,,Fine overall
+0029,622,27,2,5,5,5,4,5,4,2,3,4,4,,email;text;post,
+0030,585,62,1,4,5,,99,5,4,4,4,4,4,,,The survey was long
+0031,569,19,1,3,3,5,2,4,2,4,1,4,1,,post,The survey was long
+0032,100,51,2,5,5,4,99,3,5,5,4,4,4,,text,The survey was long
+0033,1466,18,3,3,3,3,3,4,,99,4,4,4,,email;phone;text,
+0034,792,20,9,5,5,4,4,3,3,2,3,99,4,,post,Fine overall
+0035,568,60,2,1,2,1,4,1,,2,1,3,5,,post,
+0036,570,60,2,2,5,4,5,3,4,5,3,3,3,,email;phone;text,"Too many meetings, not enough time"
+0037,711,50,1,3,2,4,5,4,5,99,4,4,4,,phone,"Too many meetings, not enough time"
+0038,861,22,2,3,2,4,3,2,4,5,4,2,4,,,
+0039,387,58,1,2,2,3,2,2,4,1,4,3,4,,phone;post,The survey was long
+0040,260,29,3,99,2,4,3,1,4,2,3,1,2,,email;post,"Too many meetings, not enough time"
+0040,1218,68,3,1,3,1,2,2,1,4,2,,4,,email;text,"More training, please"
+0042,211,52,1,2,3,3,3,4,5,4,3,5,4,,email;phone,
+0043,1043,68,2,2,3,3,,3,3,4,3,3,5,,phone;text,
+0044,1060,53,1,2,2,2,2,2,2,2,2,2,1,,email,"Too many meetings, not enough time"
+0045,488,50,2,3,3,3,1,2,3,1,1,2,4,,email;phone;post,"Too many meetings, not enough time"
+0046,1213,52,2,,2,3,4,3,4,3,2,5,4,,,
+0047,662,32,1,5,5,3,5,5,3,4,5,,4,,email;phone;text,
+0048,954,50,1,2,3,99,2,3,3,4,5,5,1,,,
+0049,78,68,1,2,2,2,2,2,2,2,2,2,4,,phone;text;post,"Too many meetings, not enough time"
+0050,574,43,1,3,,4,5,5,4,99,4,4,4,,,
+0051,510,51,1,3,4,5,4,4,5,5,3,5,4,,phone;post,"Too many meetings, not enough time"
+0052,818,54,2,3,3,2,3,1,1,2,3,3,4,,text;post,
+0053,828,57,9,2,2,2,2,2,2,2,2,2,4,,text,"More training, please"
+0054,885,32,2,,4,4,5,5,3,3,4,4,4,,,"More training, please"
+0055,1308,31,1,3,1,1,1,1,1,2,2,2,4,,email;post,"More training, please"
+0056,701,37,1,,3,3,1,2,1,3,1,99,4,,,
+0057,1098,38,3,4,,4,3,3,5,4,4,5,4,person57@example.org,email,"Great team, ""mostly"""
+0058,394,47,1,4,5,2,3,4,4,5,4,3,4,,email;phone,
+0059,279,46,1,4,4,5,3,2,3,2,5,3,4,,email;text;post,"More training, please"
+0060,776,32,2,2,1,2,1,3,2,1,3,3,4,,text;post,"Great team, ""mostly"""
+0061,1052,31,2,2,3,4,3,3,1,3,2,3,4,,email;post,The survey was long
+0062,948,69,1,2,2,2,2,2,2,2,2,2,4,,text,
+0063,954,62,3,1,4,3,4,4,3,3,4,4,4,,email;phone,"Great team, ""mostly"""
+0064,1143,33,2,2,1,3,1,1,1,3,2,2,4,,email;text;post,"Too many meetings, not enough time"
+0065,150,44,2,3,2,99,1,1,4,3,2,99,4,,email;phone;post,
+0066,1440,56,3,5,4,3,3,4,99,3,5,4,4,person66@example.org,email;phone;post,"More training, please"
+0067,964,29,9,2,3,2,4,4,3,4,2,5,4,,email;text,
+0068,472,22,1,4,5,4,2,3,5,4,4,3,4,,email;text;post,The survey was long
+0069,568,21,1,5,3,5,3,3,4,5,4,4,4,,,"Great team, ""mostly"""
+0070,597,31,2,2,99,3,3,2,3,2,4,2,4,,post,
+0071,658,24,2,3,2,1,1,1,2,2,1,2,4,,email,No comment
+0072,900,20,1,2,2,1,2,3,1,1,5,,4,,phone,Fine overall
+0073,233,28,3,2,2,2,2,3,2,1,2,2,4,,phone;text,"More training, please"
+0074,648,58,1,99,3,3,3,3,,3,4,99,4,,,"Too many meetings, not enough time"
+0075,594,,2,4,3,4,3,3,5,4,4,4,4,,phone,The survey was long
+0076,838,19,3,4,2,3,4,2,5,5,5,3,4,,post,The survey was long
+0077,788,32,1,3,2,99,2,4,4,3,3,2,4,,post,No comment
+0078,1086,19,3,2,2,1,2,1,2,99,99,2,4,,,"Great team, ""mostly"""
+0079,546,65,9,3,4,99,3,99,2,4,99,3,4,,email;text;post,
+0080,918,52,3,2,2,2,3,3,2,2,3,2,4,,,
+0081,1184,19,1,3,2,4,3,4,4,2,2,4,4,,phone,
+0082,478,40,3,4,5,3,,5,4,5,5,4,4,,,
+0083,630,63,3,3,1,3,3,3,2,99,3,2,4,,,"Great team, ""mostly"""
+0084,1473,65,1,5,4,4,4,4,3,4,5,4,4,,email,No comment
+0085,862,,9,3,3,99,4,4,3,3,3,4,4,,phone,"Too many meetings, not enough time"
+0086,1062,28,2,5,4,3,5,4,4,5,5,5,4,,,"More training, please"
+0087,974,61,2,4,3,4,5,4,4,4,5,4,4,,email;post,
+0088,889,70,3,2,3,2,5,,99,2,3,3,4,,email,
+0089,754,44,2,3,4,4,3,4,4,2,,3,4,,email;phone;post,
+0090,1410,53,1,5,5,4,4,4,5,3,5,5,4,,email;phone,
+0091,1342,18,2,4,4,99,4,4,3,5,4,2,4,,email;phone;text,"More training, please"
+0092,888,33,3,5,3,3,5,5,5,4,99,,4,person92@example.org,email;phone;text,
+0093,1487,62,9,4,4,4,2,4,3,4,3,2,4,,text;post,The survey was long
+0094,1372,52,9,99,3,3,3,4,2,2,5,3,4,,,
+0095,214,37,1,3,2,3,3,1,4,3,4,2,4,,email;text;post,Fine overall
+0096,256,46,2,3,4,5,99,4,4,4,5,4,4,,email;phone;text,"Great team, ""mostly"""
+0097,477,30,3,1,1,3,3,1,1,2,1,2,4,,phone;text;post,"More training, please"
+0098,379,52,2,3,2,2,3,2,1,5,4,3,4,,email;post,No comment
+0099,546,,9,99,2,2,2,3,3,2,2,3,4,,text;post,"Too many meetings, not enough time"
+0100,496,54,1,3,3,1,2,1,4,2,2,3,4,,text,Fine overall
+0101,735,20,1,5,4,3,3,2,5,99,2,3,2,,email;phone;post,Fine overall
+0102,1379,26,1,3,5,5,99,5,4,4,3,4,4,person102@example.org,email,"Great team, ""mostly"""
+0103,75,18,9,3,3,2,4,3,1,2,1,2,4,,email;phone;text,Fine overall
+0104,198,43,2,1,1,2,99,1,2,99,3,2,4,,phone;text;post,
+0105,1069,36,9,2,2,1,2,,2,1,99,3,2,,,
+0106,1175,64,2,1,99,3,99,1,4,4,4,1,4,,phone;post,The survey was long
+0107,1012,50,2,2,2,5,4,4,3,4,3,2,4,,post,
+0108,420,42,1,5,4,5,3,3,5,5,4,3,4,,text;post,The survey was long
+0109,524,33,2,3,5,4,3,5,5,5,3,3,4,,,
+0110,1384,,2,3,4,2,3,2,5,2,99,3,4,,email;text;post,No comment
+0111,1082,20,1,2,2,1,2,4,1,1,2,3,4,,email;phone,"Great team, ""mostly"""
+0112,970,58,3,3,4,4,3,2,3,5,3,4,3,,post,Fine overall
+0113,859,21,2,2,4,1,1,2,2,3,3,3,4,,,"More training, please"
+0114,925,24,1,2,2,1,4,2,3,,2,3,4,,email,
+0115,121,67,9,1,4,3,3,4,4,1,2,4,4,,,The survey was long
+0116,1021,48,3,4,3,4,5,4,5,4,3,5,4,,email;phone;post,
+0117,1374,63,1,5,5,99,4,4,99,4,2,4,4,,,Fine overall
+0118,464,43,3,4,2,1,3,3,3,3,2,1,3,,email,
+0119,923,26,1,3,2,3,1,3,2,1,1,4,4,,email,Fine overall
+0120,258,51,2,4,2,2,3,2,1,1,3,2,4,,phone;text,No comment
+0121,1034,57,9,4,4,3,99,2,3,4,3,3,4,,,"Great team, ""mostly"""
+0121,1034,57,9,4,4,3,99,2,3,4,3,3,4,,,"Great team, ""mostly"""
+0123,1442,31,9,2,2,1,2,4,1,3,4,3,4,,phone;post,"Great team, ""mostly"""
+0124,934,32,2,2,2,1,2,3,2,2,5,2,4,,,"Too many meetings, not enough time"
+0125,1324,23,9,3,4,3,3,5,5,4,5,5,4,,,No comment
+0126,1218,43,1,99,3,4,5,4,5,99,5,4,5,,email;text;post,"Too many meetings, not enough time"
+0127,282,70,2,2,3,3,1,2,4,99,99,3,4,,email;text;post,"Great team, ""mostly"""
+0128,214,48,9,4,99,5,,3,5,4,4,3,4,,email;text,
+0129,1324,26,2,4,99,5,,5,3,4,5,4,4,,email,Fine overall
+0130,986,38,1,3,2,99,2,3,2,1,2,2,4,,,Fine overall
+0131,254,51,2,3,1,1,2,1,1,3,4,1,4,,phone;text;post,
+0132,609,56,1,4,4,5,4,4,3,4,4,5,4,,email;phone;text,"Too many meetings, not enough time"
+0133,468,63,2,3,99,2,99,1,2,2,1,2,4,,text;post,The survey was long
+0134,899,43,3,2,3,1,3,1,1,1,2,1,4,,email;text,"More training, please"
+0135,544,69,2,4,3,5,2,3,2,5,3,3,4,,phone,The survey was long
+0136,914,36,2,4,2,4,2,2,3,4,3,3,4,,,"Too many meetings, not enough time"
+0137,1324,52,9,4,5,4,4,5,5,99,3,4,5,,,Fine overall
+0138,918,53,2,3,2,2,1,2,4,1,2,2,4,,,
+0139,538,64,2,2,2,3,,1,,99,2,3,4,,email;text;post,
+0140,485,53,1,3,3,4,4,3,99,4,4,3,4,,phone;post,"Great team, ""mostly"""
+0141,473,69,2,99,3,3,3,3,2,3,1,5,4,,post,"Too many meetings, not enough time"
+0142,449,34,9,1,1,4,3,2,1,1,4,1,4,,phone,"More training, please"
+0143,1085,34,1,2,1,3,3,3,2,1,3,3,4,,email;text;post,
+0144,462,53,1,3,3,2,2,4,3,1,3,3,4,,email;text,
+0145,1047,57,3,3,3,5,5,,3,99,4,3,4,person145@example.org,phone;text;post,The survey was long
+0146,178,28,2,3,1,99,1,2,2,2,2,1,4,,email;phone,Fine overall
+0147,1011,51,2,3,3,2,5,2,4,2,5,4,4,,email;phone;text,"Too many meetings, not enough time"
+0148,907,54,1,3,4,3,5,3,2,5,1,3,4,,phone,
+0149,947,58,9,2,,,4,5,99,5,4,4,4,,,"Great team, ""mostly"""
+0150,886,56,3,2,3,1,3,1,4,2,1,2,4,,phone,"Great team, ""mostly"""
+0151,896,55,2,2,3,2,1,1,2,1,3,3,4,,email;text;post,Fine overall
+0152,1375,55,9,4,4,3,3,5,5,4,5,2,4,,,
+0153,1165,61,3,2,2,2,1,1,1,4,1,2,4,,,"More training, please"
+0154,963,46,2,4,3,5,99,1,5,3,3,4,4,,phone;post,
+0155,841,49,2,2,99,3,3,3,5,99,1,3,4,,post,"More training, please"
+0156,966,60,1,3,3,3,5,5,5,5,3,99,4,,email;phone;post,"Too many meetings, not enough time"
+0157,979,44,9,4,5,3,99,5,4,5,4,5,4,,phone;text;post,No comment
+0158,634,65,1,2,2,2,2,2,2,2,2,2,4,,post,The survey was long
+0159,1181,47,2,3,1,2,2,1,1,2,4,1,4,,email;phone;text,Fine overall
+0160,1136,24,1,3,4,3,5,4,4,4,4,4,4,,text,
+0161,328,57,2,3,4,3,4,3,5,2,5,4,4,,email;text,"More training, please"
+0162,85,18,1,4,4,5,3,5,5,4,4,5,4,,phone;post,"More training, please"
+0163,835,57,2,3,3,4,4,5,3,99,4,3,2,,post,"Too many meetings, not enough time"
+0164,610,58,3,2,1,3,3,,1,1,1,2,4,,email;text,
+0165,1423,50,2,3,3,4,4,3,3,5,4,3,4,,email;text,"More training, please"
+0166,1097,32,1,2,2,4,4,1,3,3,4,4,4,,,No comment
+0167,381,56,2,5,2,2,4,5,3,3,2,3,4,,post,Fine overall
+0168,1021,25,3,4,2,2,1,2,3,2,1,5,4,,,Fine overall
+0169,785,60,2,1,1,2,99,4,3,2,2,1,4,,post,
+0170,1499,21,1,4,4,3,4,3,5,99,4,4,4,person170@example.org,,Fine overall
+0171,780,55,2,4,3,2,99,99,3,3,3,2,4,,email;text,
+0172,302,42,2,3,4,5,4,5,3,4,3,3,4,,phone,
+0173,88,60,2,3,4,2,2,3,2,4,3,3,4,person173@example.org,,
+0174,1291,64,9,4,4,4,4,4,4,4,4,4,4,,email;post,"Great team, ""mostly"""
+0175,1203,65,2,99,4,4,5,4,4,3,3,3,4,,email;text;post,
+0176,1342,40,9,2,,1,2,2,4,2,2,4,4,,,Fine overall
+0177,1348,64,2,2,4,4,4,4,5,4,4,3,4,,,No comment
+0178,1136,37,3,2,1,3,5,2,2,4,4,4,4,,phone;post,
+0179,324,39,3,5,4,5,5,4,3,5,5,4,4,,phone;text;post,
+0180,1134,64,2,2,2,2,2,2,2,2,2,2,4,,email;phone,
+0181,364,25,3,2,3,4,3,3,2,2,,2,4,,phone;text;post,No comment
+0182,1450,32,2,3,5,3,2,2,2,1,3,1,4,,email,"Too many meetings, not enough time"
+0183,386,29,9,4,99,3,4,5,4,4,4,4,4,,,Fine overall
+0184,790,,2,2,1,3,1,3,1,3,2,2,4,,email;text,No comment
+0185,1103,42,9,2,3,3,2,3,5,3,3,3,4,,phone;text;post,Fine overall
+0186,1270,18,9,5,2,4,5,3,4,4,5,3,4,,,No comment
+0187,813,38,2,2,4,,99,2,2,4,4,99,4,,,"More training, please"
+0188,1259,60,2,3,2,2,3,2,,,99,3,4,,,"Great team, ""mostly"""
+0189,743,33,1,2,4,3,3,4,2,3,99,2,4,,,"More training, please"
+0190,746,65,3,3,4,5,4,4,3,5,5,4,4,,phone;text;post,
+0191,291,25,9,3,1,1,2,4,2,3,99,4,4,,text,
+0192,204,20,2,2,5,3,4,4,3,3,3,5,5,,email;phone;post,
+0193,200,21,3,5,3,3,5,99,4,5,5,4,4,,,"More training, please"
+0194,1176,60,1,99,,3,3,1,3,1,99,,4,,email;text,"Great team, ""mostly"""
+0195,185,49,3,3,,2,4,2,,3,4,3,4,,,
+0196,1286,49,2,3,2,4,2,1,3,3,3,4,4,,,"Great team, ""mostly"""
+0197,949,47,3,3,4,4,3,3,5,99,4,5,4,,phone;post,No comment
+0198,1344,51,9,4,4,4,4,4,4,4,4,4,4,,email;phone;post,"Great team, ""mostly"""
+0199,341,58,1,4,4,4,3,5,3,4,5,4,4,,,"Too many meetings, not enough time"
+0200,566,67,2,99,,3,4,5,5,2,4,5,4,,email;phone;text,Fine overall
