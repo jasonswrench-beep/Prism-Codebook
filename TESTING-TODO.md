@@ -43,8 +43,9 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 
 ## Prism Statistics
 
-- [ ] Prism Codebook's files read in Prism Statistics (its engine at commit 04749b6 of 2026-12-03, the copy on this computer, reading the round-trip test file on 2026-12-08). Every file opens with all rows and variables, and the numbers and dates are right. What it does not keep, all to change in Prism Statistics rather than here:
-  - CSV and Excel: an identifier such as `0007` becomes the number 7, leading and trailing spaces are trimmed from text, and the labels, value labels and declared missing codes are not read, so a 99 counts as an answer. It does not read the dictionary file beside the CSV or the Variables and Value labels sheets of the workbook.
-  - SPSS: everything is kept except a declared missing code on a text variable (`n/a` on `city`).
-  - Stata: the declared codes written as `.a` read as plain missing values; the numbers are not put back from the `prismcodebook_missing` characteristic.
-  - Until that changes, SPSS is the file to give Prism Statistics.
+- [ ] Prism Codebook's files read in Prism Statistics. Checked on 2026-12-08 with its engine as changed that day (its readers now know Prism Codebook's files), reading the round-trip test file's exports. Every file opens with all rows and variables, and the numbers and dates are right.
+  - CSV with its dictionary beside it, and Excel: everything is kept. Identifiers stay text (`0007`), text keeps its spaces, and labels, levels, value labels and missing codes and ranges come across; the workbook opens at its Data sheet without asking which sheet.
+  - Stata: the codes written as `.a` come back as the numbers they stand for, declared missing and labelled. The missing range (900 to 998 on `income`) is not there, as the export's list of losses says.
+  - SPSS: everything is kept except the trailing spaces the export's losses name.
+  - In every format, a missing code on a text variable (`n/a` on `city`) stays ordinary text, because Prism Statistics declares missing values on numbers only; its opening message names the code. It has asked for text missing codes in the shared project format.
+  - Still to check by hand: opening each file in the Prism Statistics window.
