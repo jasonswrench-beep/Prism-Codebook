@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, ReactNode } from 'react';
 import { call, errorText, pickFile } from './bridge';
 import { Inline } from './Inline';
+import { Icon } from './Icon';
 import type { Preview, State, StepKind, Variable } from './types';
 import { parsePairs, toScalar } from './util';
 
@@ -715,15 +716,17 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
           </Field>
           <div className="row gap">
             <button type="button" onClick={doPreview} disabled={busy}>
+              <Icon name="preview" />
               Preview
             </button>
             <button type="button" className="primary" onClick={apply} disabled={busy || !preview?.ok}>
+              <Icon name="apply" />
               Apply step {state.recipe.nextStep}
             </button>
           </div>
           {error && (
             <p className="error" role="alert">
-              {error}
+              <Icon name="status-error" /> {error}
             </p>
           )}
         </div>
@@ -736,9 +739,13 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
 function PreviewPanel({ p, rows }: { p: Preview; rows: number }) {
   if (!p.ok)
     return (
-      <div className="preview" role="status">
-        <h3>This step cannot be applied</h3>
+      <div className="preview blocked" role="status">
+        <h3 className="with-icon error">
+          <Icon name="status-error" />
+          This step cannot be applied
+        </h3>
         <p className="error">{p.error}</p>
+        <p className="muted small">Your data and recipe are unchanged.</p>
       </div>
     );
   return (
@@ -758,7 +765,7 @@ function PreviewPanel({ p, rows }: { p: Preview; rows: number }) {
       </ul>
       {p.warnings.map((w) => (
         <p key={w} className="warn">
-          {w}
+          <Icon name="status-warn" /> {w}
         </p>
       ))}
       {p.samples.length > 0 && (

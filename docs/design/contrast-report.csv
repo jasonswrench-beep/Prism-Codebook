@@ -1,0 +1,47 @@
+theme,usage,foreground_token,background_token,foreground_hex,background_hex,contrast_ratio,threshold,result
+light,text,text,panel,#1B1F24,#FFFFFF,16.56,4.5,PASS
+light,text,text,bg,#1B1F24,#F6F7F9,15.45,4.5,PASS
+light,text,text,empty,#1B1F24,#EAEDF1,14.1,4.5,PASS
+light,text,text,selected,#1B1F24,#E8ECFF,14.09,4.5,PASS
+light,text,text,accentbg,#1B1F24,#EEF0FF,14.62,4.5,PASS
+light,text,muted,panel,#515D6D,#FFFFFF,6.7,4.5,PASS
+light,text,muted,bg,#515D6D,#F6F7F9,6.25,4.5,PASS
+light,text,muted,empty,#515D6D,#EAEDF1,5.7,4.5,PASS
+light,text,accent,panel,#3B4FC4,#FFFFFF,6.77,4.5,PASS
+light,text,accent,bg,#3B4FC4,#F6F7F9,6.32,4.5,PASS
+light,text,accent,selected,#3B4FC4,#E8ECFF,5.76,4.5,PASS
+light,text,accent,accentbg,#3B4FC4,#EEF0FF,5.98,4.5,PASS
+light,text,warn,warnbg,#815300,#FFF2CF,5.95,4.5,PASS
+light,text,error,errorbg,#B32636,#FDECEF,5.67,4.5,PASS
+light,text,ok,okbg,#1D6D49,#E7F3EC,5.52,4.5,PASS
+light,text,ok,panel,#1D6D49,#FFFFFF,6.3,4.5,PASS
+light,control boundary,control,panel,#778393,#FFFFFF,3.85,3,PASS
+light,control boundary,control,bg,#778393,#F6F7F9,3.59,3,PASS
+light,chart bar,accent,panel,#3B4FC4,#FFFFFF,6.77,3,PASS
+light,focus,focus,panel,#223DBC,#FFFFFF,8.53,3,PASS
+light,focus,focus,bg,#223DBC,#F6F7F9,7.96,3,PASS
+light,focus,focus,selected,#223DBC,#E8ECFF,7.26,3,PASS
+light,button text,button-text,accent,#FFFFFF,#3B4FC4,6.77,4.5,PASS
+dark,text,text,panel,#F1F3F7,#20232A,14.16,4.5,PASS
+dark,text,text,bg,#F1F3F7,#17191D,15.84,4.5,PASS
+dark,text,text,empty,#F1F3F7,#343A44,10.3,4.5,PASS
+dark,text,text,selected,#F1F3F7,#303A60,9.95,4.5,PASS
+dark,text,text,accentbg,#F1F3F7,#2C345C,10.78,4.5,PASS
+dark,text,muted,panel,#B7BFCC,#20232A,8.49,4.5,PASS
+dark,text,muted,bg,#B7BFCC,#17191D,9.5,4.5,PASS
+dark,text,muted,empty,#B7BFCC,#343A44,6.18,4.5,PASS
+dark,text,accent,panel,#A4B0FF,#20232A,7.66,4.5,PASS
+dark,text,accent,bg,#A4B0FF,#17191D,8.58,4.5,PASS
+dark,text,accent,selected,#A4B0FF,#303A60,5.39,4.5,PASS
+dark,text,accent,accentbg,#A4B0FF,#2C345C,5.84,4.5,PASS
+dark,text,warn,warnbg,#FFD17B,#43351D,8.3,4.5,PASS
+dark,text,error,errorbg,#FFB3BD,#45282F,7.78,4.5,PASS
+dark,text,ok,okbg,#8FE0B5,#203D30,7.62,4.5,PASS
+dark,text,ok,panel,#8FE0B5,#20232A,10.11,4.5,PASS
+dark,control boundary,control,panel,#8994A5,#20232A,5.12,3,PASS
+dark,control boundary,control,bg,#8994A5,#17191D,5.73,3,PASS
+dark,chart bar,accent,panel,#A4B0FF,#20232A,7.66,3,PASS
+dark,focus,focus,panel,#B9C3FF,#20232A,9.22,3,PASS
+dark,focus,focus,bg,#B9C3FF,#17191D,10.32,3,PASS
+dark,focus,focus,selected,#B9C3FF,#303A60,6.48,3,PASS
+dark,button text,button-text,accent,#17191D,#A4B0FF,8.58,4.5,PASS

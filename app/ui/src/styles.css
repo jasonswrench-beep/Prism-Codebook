@@ -1,22 +1,28 @@
 :root {
-  --bg: #ffffff;
-  --panel: #f6f7f9;
+  /* Palette from the design proposal of 2026-12-08 (docs/design/tokens.css); contrast pairs in docs/design/contrast-report.csv. */
+  --bg: #f6f7f9;
+  --panel: #ffffff;
   --text: #1b1f24;
-  --muted: #5a6370;
+  --muted: #515d6d;
   --line: #d4d8de;
+  --control: #778393;
   --accent: #3b4fc4;
   --accent-text: #ffffff;
-  --warn-bg: #fff4d6;
-  --warn-text: #6b4a00;
-  --error: #a3261b;
-  --ok: #1d6b3a;
-  --note-bg: #e8eefb;
-  --note-fg: #23408e;
-  --decl-bg: #fdeccf;
-  --decl-fg: #7a4a00;
-  --sys-bg: #eceef2;
-  --sel: #dfe5fb;
-  font-family: 'Segoe UI', system-ui, sans-serif;
+  --accent-bg: #eef0ff;
+  --focus: #223dbc;
+  --warn-bg: #fff2cf;
+  --warn-text: #815300;
+  --error: #b32636;
+  --error-bg: #fdecef;
+  --ok: #1d6d49;
+  --ok-bg: #e7f3ec;
+  --note-bg: #eef0ff;
+  --note-fg: #2f3fa3;
+  --decl-bg: #fff2cf;
+  --decl-fg: #815300;
+  --sys-bg: #eaedf1;
+  --sel: #e8ecff;
+  font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   font-size: 14px;
   color: var(--text);
   background: var(--bg);
@@ -26,21 +32,26 @@
   :root {
     --bg: #17191d;
     --panel: #20232a;
-    --text: #e7e9ec;
-    --muted: #a1a9b4;
-    --line: #3a3f48;
-    --accent: #8d9bff;
+    --text: #f1f3f7;
+    --muted: #b7bfcc;
+    --line: #414854;
+    --control: #8994a5;
+    --accent: #a4b0ff;
     --accent-text: #10131a;
-    --warn-bg: #3d3216;
-    --warn-text: #ffd98a;
-    --error: #ff8f84;
-    --ok: #7fd69c;
-    --note-bg: #232c4a;
+    --accent-bg: #2c345c;
+    --focus: #b9c3ff;
+    --warn-bg: #43351d;
+    --warn-text: #ffd17b;
+    --error: #ffb3bd;
+    --error-bg: #45282f;
+    --ok: #8fe0b5;
+    --ok-bg: #203d30;
+    --note-bg: #2c345c;
     --note-fg: #c3cdff;
-    --decl-bg: #4a3712;
-    --decl-fg: #ffd98a;
-    --sys-bg: #2a2e36;
-    --sel: #2c3560;
+    --decl-bg: #43351d;
+    --decl-fg: #ffd17b;
+    --sys-bg: #343a44;
+    --sel: #303a60;
   }
 }
 
@@ -131,8 +142,11 @@ h3 {
 
 button {
   font: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0.35rem 0.8rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control);
   background: var(--panel);
   color: var(--text);
   border-radius: 5px;
@@ -155,6 +169,7 @@ button.big {
   font-size: 1rem;
 }
 button.link {
+  display: inline;
   border: none;
   background: none;
   color: var(--accent);
@@ -165,7 +180,7 @@ button.link.danger {
   color: var(--error);
 }
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 input,
@@ -173,8 +188,8 @@ select,
 textarea {
   font: inherit;
   color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--line);
+  background: var(--panel);
+  border: 1px solid var(--control);
   border-radius: 4px;
   padding: 0.3rem 0.45rem;
 }
@@ -230,7 +245,7 @@ caption {
 }
 .start {
   margin: auto;
-  max-width: 40rem;
+  max-width: 64rem;
   text-align: center;
   padding: 2rem;
 }
@@ -241,11 +256,37 @@ caption {
   font-size: 1.1rem;
 }
 .start-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1rem;
+  margin: 2rem auto 1.25rem;
+  text-align: left;
+}
+button.start-card {
   display: flex;
   flex-direction: column;
-  gap: 0.7rem;
-  margin: 1.5rem auto;
-  max-width: 24rem;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 1.25rem 1.4rem 1.4rem;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  background: var(--panel);
+  text-align: left;
+}
+button.start-card .icon {
+  color: var(--accent);
+  margin: 0 0 0.4rem;
+}
+button.start-card strong {
+  font-size: 1.07rem;
+}
+.local,
+.preserved {
+  color: var(--ok);
+}
+.local {
+  justify-content: center;
+  width: 100%;
 }
 .topbar {
   display: flex;
@@ -263,9 +304,10 @@ caption {
 }
 .tabs {
   display: flex;
-  gap: 0.1rem;
-  padding: 0 0.75rem;
+  gap: 0.25rem;
+  padding: 0.3rem 0.75rem 0;
   border-bottom: 1px solid var(--line);
+  background: var(--panel);
 }
 .tabs [role='tab'] {
   border: none;
@@ -274,8 +316,16 @@ caption {
   background: none;
   padding: 0.5rem 0.9rem;
 }
+.tabs [role='tab'] {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px 6px 0 0;
+  color: var(--text);
+}
 .tabs [role='tab'][aria-selected='true'] {
   border-bottom-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
   font-weight: 600;
 }
 .tabpanel {
@@ -621,7 +671,7 @@ li.res-failed {
   z-index: 30;
 }
 .modal {
-  background: var(--bg);
+  background: var(--panel);
   border-radius: 8px;
   padding: 1rem 1.4rem;
   max-width: 40rem;
@@ -685,4 +735,72 @@ table.waves th,
 table.waves td {
   vertical-align: top;
   max-width: 22rem;
+}
+
+/* Icons and the design proposal's states (2026-12-08). */
+.icon {
+  display: inline-flex;
+  flex: none;
+  vertical-align: -0.2em;
+}
+.icon svg {
+  width: 100%;
+  height: 100%;
+}
+button .icon,
+[role='tab'] .icon {
+  margin-right: 0.4rem;
+}
+.with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.typeicon {
+  display: inline-flex;
+  color: var(--muted);
+  margin-left: auto;
+}
+.gcell.decl .icon {
+  margin-right: 0.3rem;
+}
+.gcell.sys {
+  color: var(--muted);
+}
+.swatch {
+  padding: 0 0.3rem;
+}
+.preview.blocked {
+  border-left-color: var(--error);
+  background: var(--error-bg);
+  border-radius: 0 6px 6px 0;
+  padding: 0.4rem 0.75rem;
+}
+.empty {
+  text-align: center;
+  padding: 2rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  margin: 1rem 0;
+}
+.empty .illustration {
+  display: block;
+  width: 180px;
+  margin: 0 auto 0.5rem;
+  color: var(--accent);
+}
+.empty .illustration svg {
+  width: 100%;
+  height: auto;
+}
+.ok-box {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+ol.steps > li.step {
+  background: var(--panel);
+}
+.card {
+  background: var(--panel);
 }

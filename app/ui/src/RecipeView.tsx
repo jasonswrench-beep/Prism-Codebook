@@ -4,6 +4,8 @@
 import { useState } from 'react';
 import { call, errorText } from './bridge';
 import { Inline } from './Inline';
+import { Icon, stepIcon } from './Icon';
+import emptyRecipe from './assets/illustrations/empty-recipe.svg?raw';
 import { ScaleLink } from './ScaleLink';
 import { TemplateLink } from './TemplateLink';
 import { AdoptSteps } from './AdoptSteps';
@@ -26,7 +28,11 @@ export function RecipeView(props: { state: State; onState: (s: State, message?: 
         </p>
       )}
       {state.recipe.steps.length === 0 ? (
-        <p>No steps yet. Add one from the step builder on the Data tab.</p>
+        <div className="empty">
+          <span className="illustration" aria-hidden="true" dangerouslySetInnerHTML={{ __html: emptyRecipe }} />
+          <h2>No steps yet</h2>
+          <p className="muted">Choose a step in the step builder on the Data tab, preview it, then apply it.</p>
+        </div>
       ) : (
         <ol className="steps">
           {state.recipe.steps.map((s) => (
@@ -57,7 +63,8 @@ function StepItem(props: { s: StepView; onState: (s: State, m?: string) => void;
   const skipped = s.status.state === 'skipped';
   return (
     <li className={`step ${skipped ? 'skipped' : ''}`}>
-      <h3>
+      <h3 className="with-icon">
+        <Icon name={stepIcon(s.step.type)} />
         {s.title} <span className="muted small">step {s.id}, {shortDate(s.applied)}</span>
       </h3>
       <p><Inline text={s.description} /></p>
@@ -69,7 +76,11 @@ function StepItem(props: { s: StepView; onState: (s: State, m?: string) => void;
             {w}
           </p>
         ))}
-      {r?.result === 'failed' && <p className="error">{r.error}</p>}
+      {r?.result === 'failed' && (
+        <p className="error">
+          <Icon name="status-error" /> {r.error}
+        </p>
+      )}
       {editing ? (
         <div className="row gap">
           <label className="field grow">
@@ -110,6 +121,7 @@ function StepItem(props: { s: StepView; onState: (s: State, m?: string) => void;
             }
           }}
         >
+          <Icon name="remove" size={14} />
           Remove step
         </button>
       </div>

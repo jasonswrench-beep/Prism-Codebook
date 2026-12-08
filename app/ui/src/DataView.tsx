@@ -6,6 +6,7 @@ import type { KeyboardEvent } from 'react';
 import { call, errorText } from './bridge';
 import { Inline } from './Inline';
 import { StepBuilder } from './StepBuilder';
+import { Icon } from './Icon';
 import type { Cell, Page, State, VarProfile, Variable } from './types';
 import { fmt, pairsText } from './util';
 
@@ -36,7 +37,10 @@ export function DataView(props: { state: State; onState: (s: State, message?: st
               <input type="checkbox" aria-label={`Use ${v.name} in the next step`} checked={checked.includes(v.id)} onChange={() => setChecked(checked.includes(v.id) ? checked.filter((x) => x !== v.id) : [...checked, v.id])} />
               <button type="button" className="varbtn" onClick={() => setCurrent(v.id)}>
                 <span className="mono">{v.name}</span>
-                <span className={`tag t-${v.type}`}>{v.type === 'numeric' ? '#' : v.type === 'date' ? 'D' : 'A'}</span>
+                <span className={`typeicon t-${v.type}`} title={v.type === 'numeric' ? 'Number' : v.type === 'date' ? 'Date' : 'Text'}>
+                  <Icon name={v.type === 'numeric' ? 'type-number' : v.type === 'date' ? 'type-date' : 'type-text'} />
+                  <span className="sr-only">{v.type === 'numeric' ? 'number' : v.type === 'date' ? 'date' : 'text'}</span>
+                </span>
                 {v.origin.kind === 'derived' && <span className="tag">new</span>}
                 {v.role === 'identifier' && <span className="tag">ID</span>}
               </button>
@@ -225,7 +229,15 @@ function Grid(props: { state: State; current: string | null; onCurrent: (id: str
                         props.onCurrent(v.id);
                       }}
                     >
-                      {cv.text}
+                      {cv.cls === 'decl' && <Icon name="step-missing" size={12} />}
+                      {cv.cls === 'sys' ? (
+                        <>
+                          <span aria-hidden="true">∅</span>
+                          <span className="sr-only">empty</span>
+                        </>
+                      ) : (
+                        cv.text
+                      )}
                     </div>
                   );
                 })}
@@ -235,7 +247,11 @@ function Grid(props: { state: State; current: string | null; onCurrent: (id: str
         </div>
       </div>
       <p className="muted small legend">
-        <span className="decl swatch">99</span> declared missing (kept in the data, left out of calculations) <span className="sys swatch">&nbsp;</span> system missing
+        <span className="decl swatch">
+          <Icon name="step-missing" size={12} /> 99
+        </span>{' '}
+        declared missing (kept in the data, left out of calculations){' '}
+        <span className="sys swatch">∅</span> system missing (an empty cell)
       </p>
     </section>
   );

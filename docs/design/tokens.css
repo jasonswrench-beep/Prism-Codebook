@@ -1,0 +1,44 @@
+:root {
+  --bg: #F6F7F9;
+  --panel: #FFFFFF;
+  --text: #1B1F24;
+  --muted: #515D6D;
+  --line: #D4D8DE;
+  --control: #778393;
+  --accent: #3B4FC4;
+  --accentbg: #EEF0FF;
+  --selected: #E8ECFF;
+  --warn: #815300;
+  --warnbg: #FFF2CF;
+  --error: #B32636;
+  --errorbg: #FDECEF;
+  --ok: #1D6D49;
+  --okbg: #E7F3EC;
+  --empty: #EAEDF1;
+  --focus: #223DBC;
+}
+
+[data-theme="dark"] {
+  --bg: #17191D;
+  --panel: #20232A;
+  --text: #F1F3F7;
+  --muted: #B7BFCC;
+  --line: #414854;
+  --control: #8994A5;
+  --accent: #A4B0FF;
+  --accentbg: #2C345C;
+  --selected: #303A60;
+  --warn: #FFD17B;
+  --warnbg: #43351D;
+  --error: #FFB3BD;
+  --errorbg: #45282F;
+  --ok: #8FE0B5;
+  --okbg: #203D30;
+  --empty: #343A44;
+  --focus: #B9C3FF;
+}
+
+body { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; }
+code, .variable-name, .formula { font-family: Consolas, Menlo, monospace; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.icon { width: 16px; height: 16px; color: currentColor; }

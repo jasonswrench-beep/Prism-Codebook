@@ -22,3 +22,6 @@ All are under permissive terms (MIT, Apache 2.0, BSD, Zlib, Unicode), apart from
 window toolkit needs, used unchanged; where a crate offers a choice, the MIT or Apache 2.0 terms are used.
 
 The SPSS (.sav) reader and writer are written for this project from the published description of the file format.
+
+The app icon, the interface icons, the empty-state drawings and the palette come from a design proposal made for this
+project on 2026-12-08 and offered under the Apache License, Version 2.0, with no third-party artwork, icon set or typeface.

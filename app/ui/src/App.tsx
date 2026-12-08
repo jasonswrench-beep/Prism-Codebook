@@ -14,6 +14,8 @@ import { ShareView } from './ShareView';
 import { WavesView } from './WavesView';
 import type { ImportPreview, ReplayState, State } from './types';
 import icon from './assets/icon.svg';
+import { Icon } from './Icon';
+import type { IconName } from './Icon';
 
 type Tab = 'data' | 'recipe' | 'profile' | 'waves' | 'export' | 'share' | 'replay';
 const DATA_EXT = ['csv', 'txt', 'tsv', 'xlsx', 'xls', 'xlsm', 'ods', 'sav', 'zsav', 'dta'];
@@ -108,50 +110,66 @@ export function App() {
             <h1 id="start-title">Prism Codebook</h1>
             <p className="lead">Explain how each raw survey response became a value in your analysis, and rerun the same decisions on the next wave of data.</p>
             <div className="start-actions">
-              <button type="button" className="primary big" onClick={newProject}>
-                New project from a data file
+              <button type="button" className="start-card" onClick={newProject}>
+                <Icon name="project-new" size={24} />
+                <strong>New project from a data file</strong>
+                <span className="muted">Import CSV, Excel, SPSS or Stata. The original file is kept unchanged.</span>
               </button>
-              <button type="button" className="big" onClick={openProject}>
-                Open a project
+              <button type="button" className="start-card" onClick={openProject}>
+                <Icon name="project-open" size={24} />
+                <strong>Open a project</strong>
+                <span className="muted">Continue with its data, dictionary and recipe.</span>
               </button>
-              <button type="button" className="big" onClick={() => replayNew(true)}>
-                Replay a recipe on a new file
+              <button type="button" className="start-card" onClick={() => replayNew(true)}>
+                <Icon name="tab-replay" size={24} />
+                <strong>Replay a recipe on a new file</strong>
+                <span className="muted">Use the same steps on the next wave of data.</span>
               </button>
             </div>
-            <p className="muted small">CSV, Excel, SPSS and Stata files. Everything stays on this computer.</p>
+            <p className="local with-icon">
+              <Icon name="source-locked" />
+              Everything stays on this computer.
+            </p>
           </main>
         )}
       </Shell>
     );
 
-  const tabs: { id: Tab; label: string }[] = [
-    { id: 'data', label: 'Data' },
-    { id: 'recipe', label: `Recipe (${state.recipe.steps.length})` },
-    { id: 'profile', label: 'Profile' },
-    { id: 'waves', label: `Waves (${state.sources.length})` },
-    { id: 'export', label: 'Export' },
-    { id: 'share', label: 'Share' },
-    ...(replay ? [{ id: 'replay' as Tab, label: 'Replay' }] : []),
+  const tabs: { id: Tab; label: string; icon: IconName }[] = [
+    { id: 'data', label: 'Data', icon: 'tab-data' },
+    { id: 'recipe', label: `Recipe (${state.recipe.steps.length})`, icon: 'tab-recipe' },
+    { id: 'profile', label: 'Profile', icon: 'tab-profile' },
+    { id: 'waves', label: `Waves (${state.sources.length})`, icon: 'tab-waves' },
+    { id: 'export', label: 'Export', icon: 'tab-export' },
+    { id: 'share', label: 'Share', icon: 'tab-share' },
+    ...(replay ? [{ id: 'replay' as Tab, label: 'Replay', icon: 'tab-replay' as IconName }] : []),
   ];
 
   return (
     <Shell busy={busy} error={error} message={message} onDismiss={() => setMessage(null)}>
       <header className="topbar">
-        <img src={icon} alt="" width={28} height={28} />
+        <img src={icon} alt="" width={32} height={32} />
         <div className="title">
           <strong>{state.name}</strong>
           <span className="muted small">
             {baseName(state.source.file)}, {state.rows <= state.sourceRows ? `${state.rows} of ${state.sourceRows} rows` : `${state.rows} rows (${state.sourceRows} in the file)`}, {state.variables.length} variables, recipe version {state.recipe.version}
           </span>
         </div>
+        <span className="preserved with-icon small">
+          <Icon name="source-locked" />
+          Original preserved
+        </span>
         <div className="row gap">
           <button type="button" onClick={() => replayNew(false)} disabled={busy}>
+            <Icon name="tab-replay" />
             Replay on a new wave
           </button>
           <button type="button" onClick={openProject} disabled={busy}>
+            <Icon name="project-open" />
             Open
           </button>
           <button type="button" onClick={newProject} disabled={busy}>
+            <Icon name="project-new" />
             New
           </button>
         </div>
@@ -180,7 +198,7 @@ export function App() {
   );
 }
 
-function Tabs(props: { tabs: { id: Tab; label: string }[]; tab: Tab; onTab: (t: Tab) => void }) {
+function Tabs(props: { tabs: { id: Tab; label: string; icon: IconName }[]; tab: Tab; onTab: (t: Tab) => void }) {
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   return (
     <div role="tablist" aria-label="Views" className="tabs">
@@ -204,6 +222,7 @@ function Tabs(props: { tabs: { id: Tab; label: string }[]; tab: Tab; onTab: (t: 
             refs.current[n.id]?.focus();
           }}
         >
+          <Icon name={t.icon} />
           {t.label}
         </button>
       ))}
@@ -218,6 +237,7 @@ function Shell(props: { children: ReactNode; busy: boolean; error: string | null
       <div className="toasts" aria-live="polite">
         {props.error && (
           <p className="toast error" role="alert">
+            <Icon name="status-error" />{' '}
             {props.error}
           </p>
         )}
