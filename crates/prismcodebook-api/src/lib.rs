@@ -105,6 +105,30 @@ struct Loaded {
     raw: RawTable,
     ds: Dataset,
     run: Run,
+    /// Earlier waves' cleaned data by (source, recipe version), kept until the data next change, so the Waves tab
+    /// does not read and clean each file again every time it is looked at.
+    waves: std::cell::RefCell<std::collections::BTreeMap<(String, u32), std::sync::Arc<(Dataset, Run)>>>,
+}
+
+/// A wave's cleaned data: the open project's own for the active wave, or an earlier wave's.
+enum WaveData<'a> {
+    Active(&'a Dataset, &'a Run),
+    Other(std::sync::Arc<(Dataset, Run)>),
+}
+
+impl WaveData<'_> {
+    fn ds(&self) -> &Dataset {
+        match self {
+            WaveData::Active(d, _) => d,
+            WaveData::Other(x) => &x.0,
+        }
+    }
+    fn run(&self) -> &Run {
+        match self {
+            WaveData::Active(_, r) => r,
+            WaveData::Other(x) => &x.1,
+        }
+    }
 }
 
 struct ReplaySession {
@@ -300,7 +324,7 @@ impl Api {
             }
             "waves.compare" => {
                 let data = self.waves_data()?;
-                let waves: Vec<waves::Wave> = data.iter().map(|(id, label, ds, _)| waves::Wave { id: id.clone(), label: label.clone(), ds }).collect();
+                let waves: Vec<waves::Wave> = data.iter().map(|(id, label, ds, _)| waves::Wave { id: id.clone(), label: label.clone(), ds: ds.ds() }).collect();
                 Ok(serde_json::to_value(waves::compare(&waves)).unwrap())
             }
             "waves.changes" => {
@@ -386,7 +410,7 @@ impl Api {
     fn open_with(&mut self, project: Project, mut raw: RawTable) -> R<()> {
         raw.lookups = std::sync::Arc::new(merge_tables(&project)?);
         let (ds, run, _) = recipe::run(&project.recipe, &raw, &Decisions::default());
-        drop_later(self.loaded.replace(Loaded { project, raw, ds, run }));
+        drop_later(self.loaded.replace(Loaded { project, raw, ds, run, waves: Default::default() }));
         self.replay = None;
         Ok(())
     }
@@ -394,8 +418,9 @@ impl Api {
     fn rerun(&mut self) -> R<()> {
         let l = self.loaded.as_mut().ok_or_else(no_project)?;
         let (ds, run, _) = recipe::run(&l.project.recipe, &l.raw, &Decisions::default());
-        l.ds = ds;
+        drop_later(std::mem::replace(&mut l.ds, ds));
         l.run = run;
+        drop_later(std::mem::take(l.waves.get_mut()));
         Ok(())
     }
 
@@ -529,27 +554,35 @@ impl Api {
 
     /// One wave's cleaned data: the active source's is the current data; another wave's is its recipe version run on
     /// its file. Also returns the recipe version used and how the run went.
-    fn wave_run(&self, src: &SourceEntry, version: Option<u32>) -> R<(Dataset, Run, u32)> {
+    fn wave_run(&self, src: &SourceEntry, version: Option<u32>) -> R<(WaveData<'_>, u32)> {
         let l = self.l()?;
-        if src.id == l.project.file.active_source && version.is_none() {
-            return Ok((l.ds.clone(), l.run.clone(), l.project.recipe.version));
+        let current = l.project.recipe.version;
+        if src.id == l.project.file.active_source && version.unwrap_or(current) == current {
+            return Ok((WaveData::Active(&l.ds, &l.run), current));
         }
-        let v = version.or(src.recipe_version).unwrap_or(l.project.recipe.version);
+        let v = version.or(src.recipe_version).unwrap_or(current);
+        let key = (src.id.clone(), v);
+        if let Some(x) = l.waves.borrow().get(&key) {
+            return Ok((WaveData::Other(x.clone()), v));
+        }
         let recipe = l.project.recipe_version(v)?;
         l.project.wave_bytes(src)?;
         let mut read = io::read(&l.project.source_path(src), src.format, &ReadOptions::from_spec(&recipe.import))?;
         read.table.lookups = l.raw.lookups.clone();
         let (ds, run, _) = recipe::run(&recipe, &read.table, &Decisions::default());
-        Ok((ds, run, v))
+        drop_later(read);
+        let x = std::sync::Arc::new((ds, run));
+        l.waves.borrow_mut().insert(key, x.clone());
+        Ok((WaveData::Other(x), v))
     }
 
     /// Every wave's cleaned data, in the order the waves were added: (id, label, data, recipe version).
-    fn waves_data(&self) -> R<Vec<(String, String, Dataset, u32)>> {
+    fn waves_data(&self) -> R<Vec<(String, String, WaveData<'_>, u32)>> {
         let l = self.l()?;
         let mut out = Vec::new();
         for s in &l.project.file.sources {
-            let (ds, run, v) = self.wave_run(s, None)?;
-            if let Some(step) = &run.stopped_at {
+            let (ds, v) = self.wave_run(s, None)?;
+            if let Some(step) = &ds.run().stopped_at {
                 return Err(ApiError::new("waves", format!("{} does not run with recipe version {}: it stops at step {}", wave_label(&l.project, s), v, step)));
             }
             out.push((s.id.clone(), wave_label(&l.project, s), ds, v));
@@ -563,7 +596,7 @@ impl Api {
         for s in &l.project.file.sources {
             let active = s.id == l.project.file.active_source;
             let (rows, stopped, v) = match self.wave_run(s, None) {
-                Ok((ds, run, v)) => (Some(ds.n_rows()), run.stopped_at, Some(v)),
+                Ok((w, v)) => (Some(w.ds().n_rows()), w.run().stopped_at.clone(), Some(v)),
                 Err(e) => (None, Some(e.message), None),
             };
             out.push(json!({
@@ -591,7 +624,9 @@ impl Api {
             (s, l.project.recipe.version)
         };
         let label = wave_label(&self.l()?.project, &src);
-        let (_, run, _) = self.wave_run(&src, Some(current))?;
+        let (w, _) = self.wave_run(&src, Some(current))?;
+        let run = w.run().clone();
+        drop(w);
         if let Some(step) = run.stopped_at {
             let why = run
                 .steps
@@ -619,7 +654,7 @@ impl Api {
     fn waves_combine(&mut self, a: &Value) -> R<Value> {
         let path = PathBuf::from(s_arg(a, "path")?);
         let data = self.waves_data()?;
-        let waves: Vec<waves::Wave> = data.iter().map(|(id, label, ds, _)| waves::Wave { id: id.clone(), label: label.clone(), ds }).collect();
+        let waves: Vec<waves::Wave> = data.iter().map(|(id, label, ds, _)| waves::Wave { id: id.clone(), label: label.clone(), ds: ds.ds() }).collect();
         let (all, notes) = waves::combine(&waves);
         if !notes.is_empty() && !a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false) {
             return Ok(json!({ "needsConfirm": true, "notes": notes }));
