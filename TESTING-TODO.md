@@ -13,6 +13,7 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 - [ ] Open an Excel file written here: the Data, Variables and Value labels sheets.
 - [ ] Make a shareable copy from a realistic synthetic file with addresses, dates of birth and free text, and read the masking record and disclosure review as a data steward would: are the suggestions sensible, is anything missed, and is the wording clear?
 - [ ] Stack, unstack and merge on the screens: the step builder's three forms were type-checked and built but not yet used in the window or the browser. Try a merge with a second key, a merge file in Excel, and stacking two groups at once.
+- [ ] Use a dictionary template on the screen (Recipe tab). Tried in a browser through the development bridge (2026-12-08): a CSV template with a `*` row, a rename and a part that does not fit showed its plan and added 7 steps as one recipe version. Still to try: save the current dictionary as a template, edit it in a spreadsheet with a `*` row and a few renames, read it back as CSV and as Excel, and use another project's dictionary `.json`. The commands are covered by the acceptance test.
 - [ ] Link a real scale saved by Prism Survey (not only the synthetic `tests/fixtures/trust.pscale`), including one with a recode table, a semantic differential and items only suggested for reversal, and check the plan against the scale's published scoring.
 
 ## Needs software not on the build computer

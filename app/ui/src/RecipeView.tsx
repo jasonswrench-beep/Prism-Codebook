@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { call, errorText } from './bridge';
 import { Inline } from './Inline';
 import { ScaleLink } from './ScaleLink';
+import { TemplateLink } from './TemplateLink';
 import type { State, StepView } from './types';
 import { shortDate } from './util';
 
@@ -32,6 +33,7 @@ export function RecipeView(props: { state: State; onState: (s: State, message?: 
           ))}
         </ol>
       )}
+      <TemplateLink state={state} onState={props.onState} />
       <ScaleLink state={state} onState={props.onState} />
       <h2>History</h2>
       <ul className="history">

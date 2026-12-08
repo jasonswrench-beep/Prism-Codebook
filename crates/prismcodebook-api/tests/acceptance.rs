@@ -899,3 +899,73 @@ fn the_pdf_codebook_can_use_a_font_from_this_computer() {
     let out = call(&mut api, "export.codebook", json!({ "path": dir.path().join("cb2.pdf"), "format": "pdf" }));
     assert!(out["warnings"][0].as_str().unwrap().contains("Choosing a font installed on this computer"));
 }
+
+fn variable<'a>(state: &'a Value, name: &str) -> &'a Value {
+    state["variables"].as_array().unwrap().iter().find(|v| v["name"] == name).unwrap_or_else(|| panic!("no variable {}", name))
+}
+
+#[test]
+fn a_dictionary_template_describes_many_variables_at_once_and_carries_to_another_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut api = Api::new();
+    call(&mut api, "project.create", json!({ "folder": dir.path().join("study"), "name": "Templates", "path": fixture("wave1.csv") }));
+
+    // A template written from the data, read straight back, changes nothing.
+    let blank = dir.path().join("blank-template.csv");
+    call(&mut api, "template.write", json!({ "path": blank }));
+    assert!(std::fs::read_to_string(&blank).unwrap().starts_with("Name,New name,Label,Level,Value labels,Missing values\n"));
+    let p = call(&mut api, "template.plan", json!({ "path": blank }));
+    assert_eq!(p["steps"].as_array().unwrap().len(), 0, "{}", p);
+    assert!(api.call("template.apply", json!({ "path": blank })).unwrap_err().message.contains("changes nothing"));
+
+    let t = dir.path().join("template.csv");
+    std::fs::write(
+        &t,
+        "Name,Label,Level,Value labels,Missing values,New name\n\
+         trust_*,,ordinal,1 = Strongly disagree; 2 = Disagree; 3 = Neither; 4 = Agree; 5 = Strongly agree,99 = Prefer not to answer,\n\
+         sat_*,,ordinal,,99 = Prefer not to answer,\n\
+         gender,Gender,nominal,1 = Woman; 2 = Man; 9 = Prefer not to say,9 = Prefer not to say,\n\
+         comment,Any other comments,,,blank is a valid answer,open_comment\n\
+         age,,,,blank is a valid answer,\n\
+         unknown_*,x,,,,\n",
+    )
+    .unwrap();
+    let p = call(&mut api, "template.plan", json!({ "path": t }));
+    assert_eq!(p["unmatched"], json!(["row 7 (unknown_*)"]));
+    assert_eq!(p["matched"][0]["vars"], json!(TRUST));
+    assert!(p["notes"].as_array().unwrap().iter().any(|n| n.as_str().unwrap().contains("`age` is numeric, so a blank cannot be a valid answer")), "{}", p);
+    // The five trust items share one value-label step and one missing-values step with the satisfaction items.
+    let texts: Vec<String> = p["steps"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap().to_string()).collect();
+    assert_eq!(texts.iter().filter(|t| t.starts_with("Value labels for `trust_1`, `trust_2`")).count(), 1, "{:?}", texts);
+    assert!(texts.iter().any(|t| t.starts_with("Missing values for `trust_1`") && t.contains("`sat_4`")), "{:?}", texts);
+
+    let before = call(&mut api, "project.state", json!({}));
+    let version = before["recipe"]["version"].as_u64().unwrap();
+    let out = call(&mut api, "template.apply", json!({ "path": t }));
+    let s = &out["state"];
+    assert_eq!(s["recipe"]["version"].as_u64().unwrap(), version + 1, "one template is one recipe version");
+    assert!(s["recipe"]["history"].as_array().unwrap().last().unwrap()["summary"].as_str().unwrap().contains("dictionary template template.csv"));
+    assert_eq!(variable(s, "trust_3")["valueLabels"].as_array().unwrap().len(), 5);
+    assert_eq!(variable(s, "trust_3")["level"], "ordinal");
+    assert_eq!(variable(s, "sat_2")["missing"]["codes"][0]["value"], json!(99.0));
+    assert_eq!(variable(s, "gender")["label"], "Gender");
+    assert_eq!(variable(s, "open_comment")["missing"]["blank"], "valid");
+    assert_eq!(variable(s, "age")["missing"]["blank"], "systemMissing");
+
+    // The dictionary of this project is a template for another project made from the same kind of file.
+    let dict = dir.path().join("dictionary.json");
+    call(&mut api, "export.dictionary", json!({ "path": dict, "format": "json" }));
+    let mut other = Api::new();
+    call(&mut other, "project.create", json!({ "folder": dir.path().join("other"), "name": "Other", "path": fixture("wave1.csv") }));
+    let p = call(&mut other, "template.plan", json!({ "path": dict }));
+    assert!(p["unmatched"].as_array().unwrap().is_empty(), "{}", p);
+    let s2 = call(&mut other, "template.apply", json!({ "path": dict }))["state"].clone();
+    for v in s["variables"].as_array().unwrap() {
+        let w = variable(&s2, v["name"].as_str().unwrap());
+        for k in ["label", "level", "valueLabels", "missing", "originalName"] {
+            assert_eq!(v[k], w[k], "{} of {}", k, v["name"]);
+        }
+    }
+    // Applying it again changes nothing.
+    assert_eq!(call(&mut other, "template.plan", json!({ "path": dict }))["steps"].as_array().unwrap().len(), 0);
+}

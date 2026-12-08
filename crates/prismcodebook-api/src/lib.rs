@@ -30,6 +30,9 @@
 //!   scale.read { path, stem? }                                              -> ScaleRead
 //!   scale.plan { path, mapping, options? }                                  -> Plan
 //!   scale.apply { path, mapping, options? }                                 -> { added, notes, state }
+//!   template.write { path }                                                 -> { files }
+//!   template.plan { path, sheet? }                                          -> template::Plan
+//!   template.apply { path, sheet? }                                         -> { added, notes, state }
 //!   share.suggest { k? }                                                    -> { suggestions, disclosure, k }
 //!   share.preview { spec, quasi?, k? }                                      -> { record, disclosure }
 //!   share.export { spec, name, quasi?, k?, formats?, confirm? }                                 -> { folder, files, linkFile? }
@@ -51,6 +54,7 @@ use prismcodebook_core::share;
 use prismcodebook_core::recipe::{self, cell_text, describe_step, Decisions, Recipe, Run};
 use prismcodebook_core::report::{self, ReplayReport};
 use prismcodebook_core::steps::{describe_missing, StepKind};
+use prismcodebook_core::template;
 use prismcodebook_core::table::{self, ImportSpec, RawTable, SourceFormat, SourceVar};
 use prismcodebook_io::{self as io, ReadOptions};
 use project::{now, write_bytes, write_text, MergeFile, Project, ProjectFile, SourceEntry, PROJECT_FORMAT};
@@ -250,6 +254,16 @@ impl Api {
                 Ok(serde_json::to_value(plan).unwrap())
             }
             "scale.apply" => self.scale_apply(&a),
+            "template.write" => {
+                let path = PathBuf::from(s_arg(&a, "path")?);
+                write_text(&path, &template::write_csv(&self.l()?.ds))?;
+                Ok(json!({ "files": [path.display().to_string()] }))
+            }
+            "template.plan" => {
+                let (t, _) = self.read_template(&a)?;
+                Ok(serde_json::to_value(template::plan(&t, &self.l()?.ds)).unwrap())
+            }
+            "template.apply" => self.template_apply(&a),
             "share.suggest" => {
                 let ds = &self.l()?.ds;
                 let k = a.get("k").and_then(|v| v.as_u64()).unwrap_or(share::DEFAULT_K as u64) as usize;
@@ -409,6 +423,83 @@ impl Api {
                 version: base + 1,
                 date: stamp.clone(),
                 summary: format!("Added steps {} to {} from the Prism Survey scale \"{}\": {}", first, last, scale.title, plan.steps.iter().map(|p| p.text.trim_end_matches('.').to_string()).collect::<Vec<_>>().join("; ")),
+            });
+        }
+        l.project.recipe = recipe;
+        l.project.save_recipe()?;
+        self.rerun()?;
+        Ok(json!({ "added": added, "notes": plan.notes, "state": self.state()? }))
+    }
+
+    /// A dictionary template: a table (CSV or Excel, first sheet unless `sheet` is given) or a dictionary exported by
+    /// Prism Codebook (`.json`).
+    fn read_template(&self, a: &Value) -> R<(template::Template, String)> {
+        let path = PathBuf::from(s_arg(a, "path")?);
+        let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let bad = |e: String| ApiError::new("template", format!("{} could not be used as a template: {}", file, e));
+        let t = if ext == "json" {
+            let text = std::fs::read_to_string(&path).map_err(|e| ApiError::new("io", format!("{} could not be read: {}", path.display(), e)))?;
+            template::from_dictionary(&text).map_err(bad)?
+        } else {
+            let rows = match io::detect_format(&path)? {
+                SourceFormat::Csv => {
+                    let bytes = std::fs::read(&path).map_err(|e| ApiError::new("io", format!("{} could not be read: {}", path.display(), e)))?;
+                    let (text, _) = io::csv::decode(&bytes, None).map_err(bad)?;
+                    io::csv::parse(&text, io::csv::detect_delimiter(&text))
+                }
+                SourceFormat::Excel => {
+                    let read = io::read(&path, SourceFormat::Excel, &ReadOptions { sheet: opt_s(a, "sheet"), header_row: Some(1), ..Default::default() })?;
+                    let t = &read.table;
+                    let mut rows = vec![t.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>()];
+                    for r in 0..t.n_rows {
+                        rows.push(
+                            t.columns
+                                .iter()
+                                .map(|c| match &c.data {
+                                    ColumnData::Num(v) => v.get(r).filter(|x| !x.is_nan()).map(|x| fmt_num(*x)).unwrap_or_default(),
+                                    ColumnData::Text(v) => v.get(r).cloned().flatten().unwrap_or_default(),
+                                })
+                                .collect(),
+                        );
+                    }
+                    rows
+                }
+                _ => return Err(bad("a template is a CSV or Excel table, or a dictionary (.json) exported by Prism Codebook".into())),
+            };
+            template::from_rows(&rows).map_err(bad)?
+        };
+        Ok((t, file))
+    }
+
+    /// Adds every step of the template's plan, or none, as one new recipe version.
+    fn template_apply(&mut self, a: &Value) -> R<Value> {
+        let (t, file) = self.read_template(a)?;
+        let l = self.loaded.as_mut().ok_or_else(no_project)?;
+        let plan = template::plan(&t, &l.ds);
+        if plan.steps.is_empty() {
+            return Err(ApiError::new("template", format!("{} changes nothing in the data", file)));
+        }
+        let mut recipe = l.project.recipe.clone();
+        let mut ds = l.ds.clone();
+        let note = format!("From the dictionary template {}.", file);
+        let stamp = now();
+        let mut added = Vec::new();
+        for (k, p) in plan.steps.iter().enumerate() {
+            let out = recipe::add_step(&mut recipe, &mut ds, p.kind.clone(), Some(note.clone()), &stamp)
+                .map_err(|e| ApiError::new("template", format!("nothing was added, because step {} of {} could not run ({}): {}", k + 1, plan.steps.len(), p.text, e)))?;
+            added.push(out.summary);
+        }
+        let base = l.project.recipe.version;
+        if recipe.version > base + 1 {
+            let first = recipe.steps[l.project.recipe.steps.len()].id.clone();
+            let last = recipe.steps.last().map(|s| s.id.clone()).unwrap_or_default();
+            recipe.history.retain(|h| h.version <= base);
+            recipe.version = base + 1;
+            recipe.history.push(recipe::VersionEntry {
+                version: base + 1,
+                date: stamp.clone(),
+                summary: format!("Added steps {} to {} from the dictionary template {}", first, last, file),
             });
         }
         l.project.recipe = recipe;

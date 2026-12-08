@@ -22,5 +22,6 @@ pub mod recipe;
 pub mod reshape;
 pub mod steps;
 pub mod table;
+pub mod template;
 
 pub use model::*;
