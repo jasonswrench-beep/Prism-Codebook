@@ -15,7 +15,7 @@ import type { ImportPreview, ReplayState, State } from './types';
 import icon from './assets/icon.svg';
 
 type Tab = 'data' | 'recipe' | 'profile' | 'export' | 'share' | 'replay';
-const DATA_EXT = ['csv', 'txt', 'tsv', 'xlsx', 'xls', 'xlsm', 'ods', 'sav', 'zsav'];
+const DATA_EXT = ['csv', 'txt', 'tsv', 'xlsx', 'xls', 'xlsm', 'ods', 'sav', 'zsav', 'dta'];
 
 export function App() {
   const [state, setState] = useState<State | null>(null);
@@ -117,7 +117,7 @@ export function App() {
                 Replay a recipe on a new file
               </button>
             </div>
-            <p className="muted small">CSV, Excel and SPSS files. Everything stays on this computer.</p>
+            <p className="muted small">CSV, Excel, SPSS and Stata files. Everything stays on this computer.</p>
           </main>
         )}
       </Shell>
@@ -274,6 +274,9 @@ function ExportView(props: { state: State; onMessage: (m: string) => void; onErr
             </button>
             <button type="button" onClick={() => save('export.spss', 'sav', 'SPSS data file')}>
               SPSS (.sav)
+            </button>
+            <button type="button" onClick={() => save('export.stata', 'dta', 'Stata data file')}>
+              Stata (.dta)
             </button>
             <button type="button" onClick={() => save('export.xlsx', 'xlsx', 'Excel workbook')}>
               Excel (.xlsx)

@@ -449,6 +449,12 @@ fn r_export_repeats_every_step() {
     assert!(warn.contains("U+2265") && warn.contains("U+03B1"), "{}", warn);
 
     // With R installed, the script must reproduce the canonical CSV's values.
+    compare_with_r(&mut api, dir.path(), &fixture("wave1.csv"), &path);
+}
+
+/// Runs an exported R script on its source, when R is installed (`Rscript` on the path or `PRISMCODEBOOK_RSCRIPT`),
+/// and compares every value it writes with the canonical CSV.
+fn compare_with_r(api: &mut Api, dir: &Path, source: &str, script: &Path) {
     let rscript = std::env::var("PRISMCODEBOOK_RSCRIPT").ok().or_else(|| {
         std::process::Command::new("Rscript").arg("--version").output().ok().filter(|o| o.status.success()).map(|_| "Rscript".to_string())
     });
@@ -456,14 +462,15 @@ fn r_export_repeats_every_step() {
         eprintln!("Rscript not found; the generated script was checked for structure only");
         return;
     };
-    let work = dir.path().join("rrun");
+    let work = dir.join("rrun");
     std::fs::create_dir_all(&work).unwrap();
-    std::fs::copy(fixture("wave1.csv"), work.join("wave1.csv")).unwrap();
-    std::fs::copy(&path, work.join("recipe.R")).unwrap();
+    let src = Path::new(source);
+    std::fs::copy(src, work.join(src.file_name().unwrap())).unwrap();
+    std::fs::copy(script, work.join("recipe.R")).unwrap();
     let out = std::process::Command::new(rscript).arg("recipe.R").current_dir(&work).output().unwrap();
     assert!(out.status.success(), "R failed: {}", String::from_utf8_lossy(&out.stderr));
-    let ours_path = dir.path().join("ours.csv");
-    call(&mut api, "export.csv", json!({ "path": ours_path }));
+    let ours_path = dir.join("ours.csv");
+    call(api, "export.csv", json!({ "path": ours_path }));
     let ours = read_csv(&ours_path);
     let theirs = read_csv(&work.join("clean-from-r.csv"));
     assert_eq!(ours[0], theirs[0], "same columns");
@@ -710,4 +717,100 @@ fn merge_stack_and_unstack_keep_every_row_accounted_for() {
     std::fs::write(&p, sites.replace("South", "West")).unwrap();
     let e = api.call("project.open", json!({ "folder": folder })).unwrap_err();
     assert!(e.message.contains("no longer matches its hash"), "{}", e.message);
+}
+
+/// Wave 1 with the standard steps, written as a Stata file and imported as a new project: the canonical CSV and the
+/// declared missing codes come back as they were.
+#[test]
+fn stata_round_trip_keeps_the_data_and_the_declared_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    let dta = dir.path().join("out").join("clean.dta");
+    // The declared 99 becomes the extended missing value .a; the person sees that before anything is written.
+    let l = call(&mut api, "export.lossCheck", json!({ "format": "stata" }));
+    let text = l["losses"].to_string();
+    assert!(text.contains("99 (Prefer not to answer) as .a") && text.contains("`trust_1`, `trust_2`"), "{}", text);
+    let r = call(&mut api, "export.stata", json!({ "path": dta }));
+    assert_eq!(r["needsConfirm"], true);
+    assert_eq!(r["losses"], l["losses"]);
+    assert!(!dta.exists());
+    let r = call(&mut api, "export.stata", json!({ "path": dta, "confirm": true }));
+    assert_eq!(r["files"].as_array().unwrap().len(), 2, "the file and its sidecar dictionary");
+    assert!(dir.path().join("out").join("clean.dictionary.json").exists());
+
+    // A new project from the .dta.
+    let p = call(&mut api, "import.preview", json!({ "path": dta }));
+    assert_eq!(p["format"], "stata");
+    assert!(p["notes"].to_string().contains("File label: Synthetic study"), "{}", p["notes"]);
+    let mut api2 = Api::new();
+    let s2 = call(&mut api2, "project.create", json!({ "folder": dir.path().join("from-dta"), "path": dta }));
+    let a = dir.path().join("a.csv");
+    let b = dir.path().join("b.csv");
+    call(&mut api, "export.csv", json!({ "path": a }));
+    call(&mut api2, "export.csv", json!({ "path": b }));
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), std::fs::read_to_string(&b).unwrap(), "the canonical CSV is the same");
+    for v in state["variables"].as_array().unwrap() {
+        let name = v["name"].as_str().unwrap();
+        let w = s2["variables"].as_array().unwrap().iter().find(|x| x["name"] == name).unwrap_or_else(|| panic!("{} is not in the new project", name));
+        assert_eq!(w["missing"]["codes"], v["missing"]["codes"], "missing codes of {}", name);
+        assert_eq!(w["label"], v["label"], "label of {}", name);
+        assert_eq!(w["valueLabels"], v["valueLabels"], "value labels of {}", name);
+    }
+    let rid = s2["variables"].as_array().unwrap().iter().find(|v| v["name"] == "RespondentID").unwrap();
+    assert_eq!(rid["type"], "text");
+
+    // The R export reads the .dta with haven and puts the declared codes back.
+    let script = dir.path().join("from-dta.R");
+    call(&mut api2, "export.r", json!({ "path": script }));
+    let r = std::fs::read_to_string(&script).unwrap();
+    r_balanced(&r).unwrap();
+    assert!(r.contains("raw <- haven::read_dta(src)"), "{}", r);
+    assert!(r.contains("raw[[\"trust_1\"]] <- pc_untag(raw[[\"trust_1\"]], c(a = 99))"), "{}", r);
+    compare_with_r(&mut api2, dir.path(), &dta.display().to_string(), &script);
+}
+
+/// Opens a file written here in Stata itself, when `PRISMCODEBOOK_STATA` names the Stata executable:
+/// `cargo test -p prismcodebook-api stata_opens -- --ignored`. Stata describes the file, lists its labels, codebook,
+/// characteristics and a table with missing values, and exports the data as CSV; every value must match the
+/// canonical CSV, with the declared codes as Stata's extended missing values.
+#[test]
+#[ignore]
+fn stata_opens_the_file_and_its_values_match() {
+    let exe = std::env::var("PRISMCODEBOOK_STATA").expect("set PRISMCODEBOOK_STATA to the Stata executable");
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    let work = dir.path().join("stata");
+    call(&mut api, "export.stata", json!({ "path": work.join("clean.dta"), "confirm": true }));
+    call(&mut api, "export.csv", json!({ "path": work.join("ours.csv") }));
+    let script = "version 14\nset more off\nuse clean.dta, clear\ndescribe\nlabel list\ncodebook\nchar list\ntabulate trust_1, missing\ntabulate trust_1, missing nolabel\ncount if trust_1 == .a\nexport delimited using fromstata.csv, nolabel replace\n";
+    std::fs::write(work.join("check.do"), script).unwrap();
+    let st = std::process::Command::new(&exe).args(["/e", "do", "check.do"]).current_dir(&work).status().unwrap();
+    assert!(st.success());
+    let log = std::fs::read_to_string(work.join("check.log")).unwrap();
+    eprintln!("{}", log);
+    assert!(!log.lines().any(|l| l.starts_with("r(")), "Stata reported an error");
+    for want in ["Synthetic study", "Prefer not to answer", "prismcodebook_missing", "a=99|Prefer not to answer", "speeder"] {
+        assert!(log.contains(want), "the log lacks {:?}", want);
+    }
+    let ours = read_csv(&work.join("ours.csv"));
+    let theirs = read_csv(&work.join("fromstata.csv"));
+    assert_eq!(ours[0], theirs[0], "same columns");
+    assert_eq!(ours.len(), theirs.len(), "same rows");
+    let declared: Vec<(String, Vec<f64>)> = state["variables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| (v["name"].as_str().unwrap().to_string(), v["missing"]["codes"].as_array().unwrap().iter().filter_map(|c| c["value"].as_f64()).collect()))
+        .collect();
+    for (a, b) in ours.iter().zip(theirs.iter()).skip(1) {
+        for (k, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+            let codes = &declared.iter().find(|(n, _)| *n == ours[0][k]).unwrap().1;
+            if x.parse::<f64>().map(|v| codes.contains(&v)).unwrap_or(false) {
+                assert!(y.is_empty() || y == ".a", "{}: {} should be .a in Stata, found {:?}", ours[0][k], x, y);
+                continue;
+            }
+            let same = x == y || matches!((x.parse::<f64>(), y.parse::<f64>()), (Ok(p), Ok(q)) if (p - q).abs() <= 1e-6 * p.abs().max(1.0));
+            assert!(same, "{} differs: {} in Prism Codebook, {} in Stata", ours[0][k], x, y);
+        }
+    }
 }

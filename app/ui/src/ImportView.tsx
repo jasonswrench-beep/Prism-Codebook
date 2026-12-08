@@ -115,13 +115,13 @@ export function ImportView(props: { initial: ImportPreview; onCreated: (s: State
             </select>
           </label>
         )}
-        {p.format !== 'spss' && (
+        {p.format !== 'spss' && p.format !== 'stata' && (
           <label className="field">
             <span>Row with the names</span>
             <input value={opts.headerRow} onChange={(e) => setOpts({ ...opts, headerRow: e.target.value })} inputMode="numeric" size={4} />
           </label>
         )}
-        {p.format !== 'spss' && (
+        {p.format !== 'spss' && p.format !== 'stata' && (
           <button type="button" onClick={reread} disabled={busy}>
             Read again
           </button>

@@ -8,6 +8,8 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 - [ ] Use every screen with the keyboard only, and with NVDA: the import table, the variable list, the grid (arrow keys, Home, End, Page Up and Page Down), the step builder, the replay decisions and the loss confirmation.
 - [ ] Check the dictionary web page, the cleaning report and the PDF codebook (headings, tables, bookmarks and the linked list of variables) with a screen reader.
 - [ ] Open an SPSS file written here in SPSS: labels, missing codes and ranges, measurement levels, dates and the custom attributes.
+- [x] Open a Stata file written here in Stata (Stata 19 SE, 2026-12-08): `describe`, `label list`, `codebook`, `char list` and `tabulate` show the types, labels, `.a` codes and characteristics, and `export delimited` gives the canonical CSV's values. Repeat with `PRISMCODEBOOK_STATA` set to the Stata executable and `cargo test -p prismcodebook-api stata_opens -- --ignored`.
+- [ ] Open a Stata file written here in Stata 14 to 18, which read format 118 too.
 - [ ] Open an Excel file written here: the Data, Variables and Value labels sheets.
 - [ ] Make a shareable copy from a realistic synthetic file with addresses, dates of birth and free text, and read the masking record and disclosure review as a data steward would: are the suggestions sensible, is anything missed, and is the wording clear?
 - [ ] Stack, unstack and merge on the screens: the step builder's three forms were type-checked and built but not yet used in the window or the browser. Try a merge with a second key, a merge file in Excel, and stacking two groups at once.
@@ -17,6 +19,8 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 
 - [x] Run the exported R script with R 4.6.1 (`PRISMCODEBOOK_RSCRIPT` set to its `Rscript.exe`, since R is not on the path): `r_export_repeats_every_step` and `merge_stack_and_unstack_keep_every_row_accounted_for` both compare every value with the canonical CSV and pass.
 - [ ] Compare profile statistics and scale scores with R directly (the acceptance test uses an independent computation instead). A script would read the canonical CSV and the sidecar dictionary, set the declared codes to NA, and compare mean, sd, quantile type 7 and the scale scores.
+- [x] Run the R export of a project made from a `.dta` file (`stata_round_trip`, R 4.6.1 with haven 2.5.5): it reads the file with `haven::read_dta`, puts the declared codes back from `.a`, and gives the canonical CSV's values.
+- [ ] Read `.dta` files written by programs other than Stata, real files written on a big-endian computer (only synthetic ones were tried), files with more than 32,767 variables (format 119), and files with `%tC` date-times.
 - [ ] Read `.sav` files written by other programs beyond the reference files already tried, especially files with very long strings, multiple-response sets and `.zsav` compression. Set `PRISMCODEBOOK_EXTERNAL_SAV` to a folder of them and run `cargo test -p prismcodebook-io -- --ignored`.
 
 ## Larger files

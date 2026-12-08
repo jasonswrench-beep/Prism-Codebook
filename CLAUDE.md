@@ -19,4 +19,4 @@ The quantitative data-preparation tool of the Prism suite. It imports a raw data
 
 - `cargo test --workspace` for the engine; `npm run build` in `app/ui` for the interface.
 - The window and the tests share one command layer, `crates/prismcodebook-api`.
-- Engine crates: `prismcodebook-core` (model, steps, recipe, replay, profile, outputs), `prismcodebook-io` (CSV, Excel and SPSS readers and writers), `prismcodebook-api` (commands and project folders), `prismcodebook-cli`.
+- Engine crates: `prismcodebook-core` (model, steps, recipe, replay, profile, outputs), `prismcodebook-io` (CSV, Excel, SPSS and Stata readers and writers), `prismcodebook-api` (commands and project folders), `prismcodebook-cli`.
