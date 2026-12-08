@@ -120,5 +120,5 @@ pub fn read(path: &Path, sheet: Option<&str>, header_row: usize) -> Result<(RawT
     if errors > 0 {
         notes.push(format!("{} cell{} held a formula error and {} read as blank.", errors, if errors == 1 { "" } else { "s" }, if errors == 1 { "is" } else { "are" }));
     }
-    Ok((RawTable { columns, n_rows: n, notes }, name))
+    Ok((RawTable { columns, n_rows: n, notes, ..Default::default() }, name))
 }

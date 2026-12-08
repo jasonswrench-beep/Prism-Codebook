@@ -3,7 +3,7 @@
 //! ```text
 //! <project>/
 //!   project.json               name, sources with their hashes, the active source
-//!   source/<file>              each source file, stored read-only and never changed
+//!   source/<file>              each source file and each file to merge, stored read-only and never changed
 //!   recipe.json                the current recipe
 //!   recipe-versions/           every recipe version (recipe-v0001.json, ...)
 //!   replays/                   one report per replay (Markdown and JSON)
@@ -40,6 +40,19 @@ pub struct ProjectFile {
     pub created: String,
     pub sources: Vec<SourceEntry>,
     pub active_source: String,
+    /// Other files whose columns merge steps bring in (`m1`, `m2`, ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merge_files: Vec<MergeFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeFile {
+    #[serde(flatten)]
+    pub entry: SourceEntry,
+    /// The worksheet read, for a workbook.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -93,6 +106,16 @@ impl Project {
         let h = sha256_hex(&b);
         if h != s.sha256 {
             return Err(format!("the stored source {} no longer matches its hash: it was changed outside Prism Codebook. Restore it from the original file ({}) to go on.", s.file, s.original_path));
+        }
+        Ok(b)
+    }
+
+    /// Reads a file to merge, checking that its bytes still match the stored hash.
+    pub fn merge_file_bytes(&self, m: &MergeFile) -> Result<Vec<u8>, String> {
+        let p = self.source_path(&m.entry);
+        let b = std::fs::read(&p).map_err(|e| format!("the stored file to merge {} could not be read: {}", p.display(), e))?;
+        if sha256_hex(&b) != m.entry.sha256 {
+            return Err(format!("the stored file to merge {} no longer matches its hash: it was changed outside Prism Codebook. Restore it from the original file ({}) to go on.", m.entry.file, m.entry.original_path));
         }
         Ok(b)
     }

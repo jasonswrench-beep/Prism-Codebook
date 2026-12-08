@@ -339,6 +339,8 @@ pub struct Preview {
     pub changed_values: usize,
     pub rows_affected: usize,
     pub rows_removed: usize,
+    /// The number of rows after the step, which differs from before when the step changes the shape of the data.
+    pub rows_after: usize,
     pub new_variables: Vec<String>,
     pub samples: Vec<Sample>,
     pub warnings: Vec<String>,
@@ -366,7 +368,7 @@ pub fn preview(ds: &Dataset, kind: &StepKind, next_id: &str) -> Preview {
     let creates: Vec<String> = (1..=kind.creates_count()).map(|i| format!("{}.{}", next_id, i)).collect();
     let mut work = ds.clone();
     match steps::apply(kind, next_id, &creates, &mut work) {
-        Err(e) => Preview { ok: false, error: Some(e), outcome: None, changed_values: 0, rows_affected: 0, rows_removed: 0, new_variables: vec![], samples: vec![], warnings: vec![] },
+        Err(e) => Preview { ok: false, error: Some(e), outcome: None, changed_values: 0, rows_affected: 0, rows_removed: 0, rows_after: ds.n_rows(), new_variables: vec![], samples: vec![], warnings: vec![] },
         Ok(outcome) => {
             let mut samples = Vec::new();
             let mut changed = 0usize;
@@ -394,7 +396,7 @@ pub fn preview(ds: &Dataset, kind: &StepKind, next_id: &str) -> Preview {
                 }
             }
             let new_vars: Vec<&Column> = work.columns.iter().filter(|c| ds.col(&c.var.id).is_none()).collect();
-            if same_rows {
+            {
                 for nc in &new_vars {
                     // For a flag, show flagged rows first: they are the ones worth checking.
                     let is_flag = nc.var.value_labels.iter().any(|l| l.label == "Flagged");
@@ -415,7 +417,8 @@ pub fn preview(ds: &Dataset, kind: &StepKind, next_id: &str) -> Preview {
                 error: None,
                 changed_values: changed,
                 rows_affected: if same_rows { rows_hit.len().max(outcome.rows_affected) } else { 0 },
-                rows_removed: ds.n_rows() - work.n_rows(),
+                rows_removed: ds.n_rows().saturating_sub(work.n_rows()),
+                rows_after: work.n_rows(),
                 new_variables: new_vars.iter().map(|c| c.var.name.clone()).collect(),
                 samples,
                 warnings: outcome.warnings.clone(),
@@ -488,6 +491,28 @@ pub fn describe_step(kind: &StepKind, ds: &Dataset) -> String {
         ),
         StepKind::Flag { name, rule, .. } => format!("`{}` marks rows where {}", name, display(rule, ds)),
         StepKind::ExcludeFlagged { flag } => format!("rows flagged by {} excluded", names(ds, &[flag.clone()])),
+        StepKind::Stack { groups, index_name, index_values, .. } => format!(
+            "{} stacked into one row per position ({}), with `{}` saying which",
+            groups.iter().map(|g| format!("{} into `{}`", names(ds, &g.vars), g.name.trim())).collect::<Vec<_>>().join("; "),
+            index_values.iter().map(|v| v.display()).collect::<Vec<_>>().join(", "),
+            index_name.trim()
+        ),
+        StepKind::Unstack { ids, index, levels, values, carry } => format!(
+            "{} spread into one variable per value of {} ({}), one row for each {}{}",
+            names(ds, values),
+            names(ds, &[index.clone()]),
+            levels.iter().map(|v| v.display()).collect::<Vec<_>>().join(", "),
+            names(ds, ids),
+            if carry.is_empty() { String::new() } else { format!(", keeping {}", names(ds, carry)) }
+        ),
+        StepKind::Merge { file_name, keys, columns, flag_name, allow_repeats, .. } => format!(
+            "{} from {} matched on {}; rows without a match flagged in `{}`{}",
+            steps::join_and(&columns.iter().map(|c| format!("`{}`", c.name.trim())).collect::<Vec<_>>()),
+            file_name,
+            steps::join_and(&keys.iter().map(|k| format!("{} = `{}`", names(ds, &[k.var.clone()]), k.column)).collect::<Vec<_>>()),
+            flag_name.trim(),
+            if *allow_repeats { "; rows with a repeated key in the file are repeated" } else { "" }
+        ),
         StepKind::SplitMultiple { var, separator, prefix, options } => format!("{} split at \"{}\" into {}1 to {}{}", names(ds, &[var.clone()]), separator, prefix, prefix, options.len()),
         StepKind::FlagSpeed { name, var, below_seconds, below_median_fraction, .. } => format!(
             "`{}` marks rows where {} is {}",

@@ -193,7 +193,7 @@ pub fn read_bytes(bytes: &[u8], opts: &CsvOptions) -> Result<CsvRead, String> {
             c
         })
         .collect();
-    Ok(CsvRead { table: RawTable { columns, n_rows: n_data, notes }, delimiter, encoding, multi_header: multi })
+    Ok(CsvRead { table: RawTable { columns, n_rows: n_data, notes, ..Default::default() }, delimiter, encoding, multi_header: multi })
 }
 
 /// Makes names usable: blank names become `column_N`, repeats get `_2`, `_3`.

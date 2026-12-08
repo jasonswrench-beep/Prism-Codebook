@@ -324,6 +324,7 @@ mod tests {
                 Column { var: c, data: ColumnData::Text(vec![Some("a,b".into()), None]), sys_reasons: BTreeMap::new() },
             ],
             rows: vec![1, 2],
+            lookups: Default::default(),
         };
         assert_eq!(canonical_csv(&ds), "id,q1,\"say, \"\"hi\"\"\"\n0017,99,\"a,b\"\n0018,2.5,\n");
     }

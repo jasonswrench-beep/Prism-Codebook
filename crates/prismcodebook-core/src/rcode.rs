@@ -210,6 +210,23 @@ pc_score <- function(items, method, min_answered) {
   r[k < min_answered] <- NA
   r
 }
+# The text a cell matches on: numbers in their shortest form, blanks as NA.
+pc_key <- function(x) { x <- pc_str(x); x[!is.na(x) & x == ""] <- NA; x }
+pc_file_key <- function(x, numeric) {
+  x <- trimws(pc_str(x)); x[!is.na(x) & x == ""] <- NA
+  if (numeric) { v <- suppressWarnings(as.numeric(x)); x <- ifelse(is.finite(v), as.character(v), x) }
+  x
+}
+pc_join_keys <- function(parts) { k <- do.call(paste, c(parts, sep = "\r")); k[Reduce(`|`, lapply(parts, is.na))] <- NA; k }
+# Another file of the project, read with its first row as the names.
+pc_read_other <- function(path) {
+  ext <- tolower(tools::file_ext(path))
+  if (ext %in% c("xlsx", "xls")) return(as.data.frame(readxl::read_excel(path)))
+  if (ext == "sav") return(as.data.frame(haven::zap_labels(haven::read_sav(path, user_na = TRUE))))
+  if (ext == "dta") return(as.data.frame(haven::zap_labels(haven::read_dta(path))))
+  read.csv(path, sep = if (ext == "tsv") "\t" else ",", colClasses = "character", na.strings = character(0),
+           check.names = FALSE, fileEncoding = "UTF-8-BOM")
+}
 pc_column <- function(raw, names) {
   for (nm in names) if (nm %in% colnames(raw)) return(raw[[nm]])
   stop("the source has no column ", paste(names, collapse = " or "), call. = FALSE)
@@ -479,6 +496,66 @@ pub fn r_script(recipe: &Recipe, raw: &RawTable, source_file: &str, created: &st
             }
             StepKind::ExcludeFlagged { flag } => {
                 o.push(format!("d <- d[!(pc_valid({}) %in% 1), , drop = FALSE]  # the source keeps every row", q(flag)));
+            }
+            StepKind::Stack { groups, index_values, .. } => {
+                let k = index_values.len();
+                let all: Vec<String> = groups.iter().flat_map(|g| g.vars.iter().map(|v| q(v))).collect();
+                o.push(format!("pc_k <- {}; pc_r <- rep(seq_len(nrow(d)), each = pc_k)", k));
+                o.push("pc_o <- as.vector(t(matrix(seq_len(nrow(d) * pc_k), nrow = nrow(d))))  # row by row, position by position".into());
+                o.push(format!("nd <- d[pc_r, setdiff(names(d), c({})), drop = FALSE]", all.join(", ")));
+                let iv: Vec<String> = index_values.iter().map(lit).collect();
+                o.push(format!("nd[[{}]] <- rep(c({}), times = nrow(d))", q(&new_id(0)?), iv.join(", ")));
+                for (gi, g) in groups.iter().enumerate() {
+                    let vs: Vec<String> = g.vars.iter().map(|v| q(v)).collect();
+                    o.push(format!("nd[[{}]] <- do.call(c, unname(as.list(d[c({})])))[pc_o]", q(&new_id(gi + 1)?), vs.join(", ")));
+                    o.push(format!("pc_missing[[{}]] <- pc_missing[[{}]]", q(&new_id(gi + 1)?), q(&g.vars[0])));
+                }
+                o.push("rownames(nd) <- NULL; d <- nd".into());
+            }
+            StepKind::Unstack { ids, index, levels, values, carry } => {
+                let idq: Vec<String> = ids.iter().map(|v| format!("pc_key({})", col(v))).collect();
+                o.push(format!("pc_g <- do.call(paste, c(list({}), sep = \"\\r\"))", idq.join(", ")));
+                o.push("pc_first <- !duplicated(pc_g); pc_g <- match(pc_g, pc_g[pc_first])".into());
+                o.push(format!("pc_lv <- pc_key({})", col(index)));
+                let keep: Vec<String> = ids.iter().chain(carry).map(|v| q(v)).collect();
+                o.push(format!("nd <- d[pc_first, c({}), drop = FALSE]", keep.join(", ")));
+                let mut k = 0;
+                for v in values {
+                    for l in levels {
+                        let id = new_id(k)?;
+                        o.push(format!("x <- {}[rep(NA_integer_, nrow(nd))]; s <- pc_lv %in% {}; x[pc_g[s]] <- {}[s]; nd[[{}]] <- x", col(v), q(&l.display()), col(v), q(&id)));
+                        o.push(format!("pc_missing[[{}]] <- pc_missing[[{}]]", q(&id), q(v)));
+                        k += 1;
+                    }
+                }
+                o.push("rownames(nd) <- NULL; d <- nd".into());
+            }
+            StepKind::Merge { file_name, keys, columns, allow_repeats, .. } => {
+                o.push(format!("# The file to merge sits beside the source file.{}", if *allow_repeats { " Rows whose key appears more than once in it are repeated." } else { "" }));
+                o.push(format!("mf <- pc_read_other(file.path(dirname(src), {}))", q(file_name)));
+                let dk: Vec<String> = keys.iter().map(|k| format!("pc_key(pc_valid({}))", q(&k.var))).collect();
+                let fk: Vec<String> = keys
+                    .iter()
+                    .map(|k| {
+                        let numeric = ds.col(&k.var).is_some_and(|c| c.var.var_type == VarType::Numeric);
+                        format!("pc_file_key(pc_column(mf, {}), {})", q(&k.column), if numeric { "TRUE" } else { "FALSE" })
+                    })
+                    .collect();
+                o.push(format!("pc_dk <- pc_join_keys(list({}))", dk.join(", ")));
+                o.push(format!("pc_fk <- pc_join_keys(list({}))", fk.join(", ")));
+                o.push("pc_ix <- split(seq_along(pc_fk), factor(pc_fk, levels = unique(pc_fk[!is.na(pc_fk)])))".into());
+                o.push("pc_m <- lapply(pc_dk, function(k) if (is.na(k) || is.null(pc_ix[[k]])) NA_integer_ else pc_ix[[k]])".into());
+                o.push("pc_pick <- unlist(pc_m); d <- d[rep(seq_along(pc_m), lengths(pc_m)), , drop = FALSE]; rownames(d) <- NULL".into());
+                for (k, mc) in columns.iter().enumerate() {
+                    let get = format!("pc_column(mf, {})", q(&mc.column));
+                    let conv = match mc.var_type {
+                        VarType::Numeric => format!("pc_num({})", get),
+                        VarType::Text => format!("pc_text({})", get),
+                        VarType::Date => format!("pc_date({}, {})", get, q(&r_date_format(mc.date_format.as_deref().unwrap_or("YYYY-MM-DD")))),
+                    };
+                    o.push(format!("{} <- {}[pc_pick]", col(&new_id(k)?), conv));
+                }
+                o.push(format!("{} <- as.numeric(is.na(pc_pick))", col(&new_id(columns.len())?)));
             }
             StepKind::SplitMultiple { var, separator, options, .. } => {
                 o.push(format!("x <- {}; skip <- is.na(x) | pc_is_decl({}, x)", col(var), q(var)));

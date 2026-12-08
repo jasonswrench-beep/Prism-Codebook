@@ -373,7 +373,12 @@ pub struct Dataset {
     pub columns: Vec<Column>,
     /// The source row each row came from (1-based data row number), in source order.
     pub rows: Vec<usize>,
+    /// Other files a step reads, such as a file to merge, by their ID in the project.
+    pub lookups: Lookups,
 }
+
+/// Tables a step can read besides the data itself, by ID. Shared, because every dataset version carries them.
+pub type Lookups = std::sync::Arc<BTreeMap<String, crate::table::RawTable>>;
 
 impl Dataset {
     pub fn n_rows(&self) -> usize {

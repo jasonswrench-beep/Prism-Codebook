@@ -365,7 +365,7 @@ pub fn apply(ds: &Dataset, spec: &ShareSpec, key: &[u8]) -> Result<(Dataset, Mas
             return Err(format!("variable {} is not in the data", m.var));
         }
     }
-    let mut out = Dataset { columns: Vec::new(), rows: ds.rows.clone() };
+    let mut out = Dataset { columns: Vec::new(), rows: ds.rows.clone(), ..Default::default() };
     let mut entries = Vec::new();
     let mut links = Vec::new();
     let mut kept = Vec::new();
@@ -419,7 +419,7 @@ fn reorder(ds: &Dataset, idx: &[usize]) -> Dataset {
             Column { var: c.var.clone(), data, sys_reasons: reasons }
         })
         .collect();
-    Dataset { columns, rows: idx.iter().map(|&r| ds.rows[r]).collect() }
+    Dataset { columns, rows: idx.iter().map(|&r| ds.rows[r]).collect(), ..Default::default() }
 }
 
 // ---- Suggestions --------------------------------------------------------------------------------------------------
@@ -882,7 +882,7 @@ mod tests {
             ]),
         );
         let seen = col("v6", "joined", VarType::Date, ColumnData::Text(vec![Some("2021-03-04".into()), Some("2019-11-30".into()), None, Some("2024-01-02".into()), Some("2020-06-15".into()), Some("2020-06-16".into())]));
-        Dataset { columns: vec![rid, age, gender, email, comment, seen], rows: (1..=6).collect() }
+        Dataset { columns: vec![rid, age, gender, email, comment, seen], rows: (1..=6).collect(), ..Default::default() }
     }
 
     #[test]

@@ -499,6 +499,7 @@ mod tests {
                 Column { var: c, data: ColumnData::Text(vec![Some("a < b & c".into()), None, None, None, None]), sys_reasons: BTreeMap::new() },
             ],
             rows: vec![1, 2, 3, 4, 5],
+            lookups: Default::default(),
         }
     }
 

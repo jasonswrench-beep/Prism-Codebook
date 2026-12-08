@@ -19,6 +19,7 @@ pub mod share;
 pub mod report;
 pub mod model;
 pub mod recipe;
+pub mod reshape;
 pub mod steps;
 pub mod table;
 

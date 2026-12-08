@@ -655,7 +655,7 @@ mod tests {
             let var = Variable::new(&format!("v{}", k + 1), name, VarType::Numeric, Origin::Source);
             cols.push(Column { var, data: ColumnData::Num(vec![1.0, 2.0, 5.0]), sys_reasons: Default::default() });
         }
-        Dataset { columns: cols, rows: vec![1, 2, 3] }
+        Dataset { columns: cols, rows: vec![1, 2, 3], ..Default::default() }
     }
 
     #[test]

@@ -175,6 +175,7 @@ mod tests {
                 Column { var: dt, data: ColumnData::Text(vec![Some("2026-03-04".into()), None]), sys_reasons: BTreeMap::new() },
             ],
             rows: vec![1, 2],
+            lookups: Default::default(),
         };
         let out = write(&ds, &Provenance::default()).unwrap();
         let dir = tempfile::tempdir().unwrap();

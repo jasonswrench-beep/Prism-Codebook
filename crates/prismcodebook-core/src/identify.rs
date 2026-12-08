@@ -241,7 +241,7 @@ mod tests {
             columns.push(Column { var: v, data: ColumnData::Text(vals.iter().map(|s| if s.is_empty() { None } else { Some(s.to_string()) }).collect()), sys_reasons: Default::default() });
         }
         let n = cols[0].1.len();
-        Dataset { columns, rows: (1..=n).collect() }
+        Dataset { columns, rows: (1..=n).collect(), ..Default::default() }
     }
 
     fn kinds(d: &Dataset, var: &str) -> Vec<IdKind> {

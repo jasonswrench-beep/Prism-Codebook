@@ -172,6 +172,41 @@ pub enum StepKind {
     #[serde(rename_all = "camelCase")]
     ExcludeFlagged { flag: String },
     /// Splits a multiple-response text variable into 0/1 indicator variables, one per option.
+    /// Wide to long: groups of repeated variables become rows, one per position, with an index variable.
+    #[serde(rename_all = "camelCase")]
+    Stack {
+        groups: Vec<crate::reshape::StackGroup>,
+        index_name: String,
+        #[serde(default)]
+        index_label: String,
+        index_values: Vec<Scalar>,
+    },
+    /// Long to wide: one row per respondent, with one variable for each value variable and index value.
+    #[serde(rename_all = "camelCase")]
+    Unstack {
+        ids: Vec<String>,
+        index: String,
+        levels: Vec<Scalar>,
+        values: Vec<String>,
+        /// Variables that hold one value per respondent and are kept; every other variable is left out.
+        #[serde(default)]
+        carry: Vec<String>,
+    },
+    /// Brings columns in from another file in the project, matching rows on keys. Every row is kept; rows without a
+    /// match are flagged.
+    #[serde(rename_all = "camelCase")]
+    Merge {
+        /// The file's ID in the project.
+        file: String,
+        /// The file's name, for messages and reports.
+        file_name: String,
+        keys: Vec<crate::reshape::MergeKey>,
+        columns: Vec<crate::reshape::MergeColumn>,
+        flag_name: String,
+        /// Repeat rows whose key appears more than once in the file, instead of stopping.
+        #[serde(default)]
+        allow_repeats: bool,
+    },
     #[serde(rename_all = "camelCase")]
     SplitMultiple { var: String, separator: String, prefix: String, options: Vec<String> },
     /// Quality flag: marks rows completed faster than a cutoff, given in seconds or as a fraction of the median
@@ -230,6 +265,9 @@ impl StepKind {
             StepKind::Flag { .. } => "Flag rows",
             StepKind::ExcludeFlagged { .. } => "Exclude flagged rows",
             StepKind::SplitMultiple { .. } => "Split multiple response",
+            StepKind::Stack { .. } => "Stack into rows",
+            StepKind::Unstack { .. } => "Unstack into variables",
+            StepKind::Merge { .. } => "Merge from a file",
             StepKind::FlagSpeed { .. } => "Flag fast completion",
             StepKind::FlagStraightline { .. } => "Flag identical answers",
             StepKind::FlagAttention { .. } => "Flag failed attention check",
@@ -257,6 +295,9 @@ impl StepKind {
             StepKind::Compute { formula, .. } => formula::references(formula),
             StepKind::Flag { rule, .. } => formula::references(rule),
             StepKind::ExcludeFlagged { flag } => vec![flag.clone()],
+            StepKind::Stack { groups, .. } => groups.iter().flat_map(|g| g.vars.clone()).collect(),
+            StepKind::Unstack { ids, index, values, carry, .. } => ids.iter().chain(std::iter::once(index)).chain(values).chain(carry).cloned().collect(),
+            StepKind::Merge { keys, .. } => keys.iter().map(|k| k.var.clone()).collect(),
         }
     }
 
@@ -279,6 +320,9 @@ impl StepKind {
             | StepKind::FlagStraightline { .. }
             | StepKind::FlagAttention { .. } => 1,
             StepKind::SplitMultiple { options, .. } => options.len(),
+            StepKind::Stack { groups, .. } => 1 + groups.len(),
+            StepKind::Unstack { levels, values, .. } => levels.len() * values.len(),
+            StepKind::Merge { columns, .. } => columns.len() + 1,
             _ => 0,
         }
     }
@@ -403,11 +447,11 @@ pub struct Outcome {
     pub warnings: Vec<String>,
 }
 
-fn col_idx(ds: &Dataset, id: &str) -> Result<usize, String> {
+pub(crate) fn col_idx(ds: &Dataset, id: &str) -> Result<usize, String> {
     ds.index_of(id).ok_or_else(|| format!("variable {} is not in the data", id))
 }
 
-fn check_new_name(ds: &Dataset, name: &str) -> Result<(), String> {
+pub(crate) fn check_new_name(ds: &Dataset, name: &str) -> Result<(), String> {
     let n = name.trim();
     if n.is_empty() {
         return Err("a new variable needs a name".into());
@@ -421,12 +465,12 @@ fn check_new_name(ds: &Dataset, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn push_col(ds: &mut Dataset, var: Variable, data: ColumnData) {
+pub(crate) fn push_col(ds: &mut Dataset, var: Variable, data: ColumnData) {
     ds.columns.push(Column { var, data, sys_reasons: BTreeMap::new() });
 }
 
 /// A new 0/1 flag variable with the labels every flag shares, so "Exclude flagged rows" can use it.
-fn flag_var(id: &str, name: &str, label: &str, step: &str, history: String) -> Variable {
+pub(crate) fn flag_var(id: &str, name: &str, label: &str, step: &str, history: String) -> Variable {
     let mut v = Variable::new(id, name.trim(), VarType::Numeric, Origin::Derived { step: step.into() });
     v.label = label.to_string();
     v.level = Level::Nominal;
@@ -446,7 +490,7 @@ fn plural(n: usize) -> &'static str {
     }
 }
 
-fn event(var: &mut Variable, step: &str, text: String) {
+pub(crate) fn event(var: &mut Variable, step: &str, text: String) {
     var.history.push(VarEvent { step: step.to_string(), text });
 }
 
@@ -1236,6 +1280,15 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
                 if removed == 1 { "" } else { "s" },
                 fname
             );
+        }
+        StepKind::Stack { groups, index_name, index_label, index_values } => {
+            out = crate::reshape::stack(groups, index_name, index_label, index_values, step, creates, ds)?;
+        }
+        StepKind::Unstack { ids, index, levels, values, carry } => {
+            out = crate::reshape::unstack(ids, index, levels, values, carry, step, creates, ds)?;
+        }
+        StepKind::Merge { file, file_name, keys, columns, flag_name, allow_repeats } => {
+            out = crate::reshape::merge(file, file_name, keys, columns, flag_name, *allow_repeats, step, creates, ds)?;
         }
         StepKind::SplitMultiple { var, separator, prefix, options } => {
             let i = col_idx(ds, var)?;

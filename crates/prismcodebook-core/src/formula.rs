@@ -804,6 +804,7 @@ mod tests {
                 },
             ],
             rows: vec![1, 2, 3],
+            lookups: Default::default(),
         }
     }
 

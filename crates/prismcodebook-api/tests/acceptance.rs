@@ -604,3 +604,110 @@ fn a_shareable_copy_masks_what_was_chosen_and_records_it() {
     assert_eq!(column(&read_csv(&Path::new(out2["folder"].as_str().unwrap()).join("data.csv")), "RespondentID"), ids_out);
     assert!(api.call("share.export", json!({ "spec": spec, "name": "second" })).is_err(), "a copy is never overwritten");
 }
+
+#[test]
+fn merge_stack_and_unstack_keep_every_row_accounted_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    // A synthetic file to merge: a site for most respondents, none for every tenth, and one key that matches nobody.
+    let mut sites = String::from("person,site,region_code\n");
+    for i in 1..=200 {
+        if i % 10 != 0 {
+            sites.push_str(&format!("{:04},{},{}\n", i, if i % 2 == 0 { "North" } else { "South" }, i % 3 + 1));
+        }
+    }
+    sites.push_str("0999,East,9\n");
+    let sites_path = dir.path().join("sites.csv");
+    std::fs::write(&sites_path, &sites).unwrap();
+    let added = call(&mut api, "merge.addFile", json!({ "path": sites_path }));
+    let file = added["file"]["id"].as_str().unwrap().to_string();
+    assert_eq!(added["file"]["rows"], 181);
+    let stored = added["file"]["file"].as_str().unwrap().to_string();
+    let merge = json!({ "type": "merge", "file": file, "fileName": stored,
+        "keys": [{ "var": var_id(&state, "RespondentID"), "column": "person" }],
+        "columns": [{ "column": "site", "name": "site", "varType": "text" }, { "column": "region_code", "name": "region", "label": "Region", "varType": "numeric" }],
+        "flagName": "no_site" });
+    // Expected counts, worked out from the fixture itself (it repeats two IDs and skips two).
+    let src_ids = column(&read_csv(Path::new(&fixture("wave1.csv"))), "RespondentID");
+    let in_file = |x: &str| x.parse::<u32>().map(|n| (1..=200).contains(&n) && n % 10 != 0).unwrap_or(false);
+    let matched = src_ids.iter().filter(|x| in_file(x)).count() as u64;
+    let file_unmatched = (1..=200u32).filter(|n| n % 10 != 0 && !src_ids.contains(&format!("{:04}", n))).count() as u64 + 1;
+    let chk = call(&mut api, "merge.check", json!({ "step": merge }));
+    assert_eq!((chk["matchedRows"].as_u64(), chk["unmatchedRows"].as_u64(), chk["fileUnmatchedKeys"].as_u64()), (Some(matched), Some(200 - matched), Some(file_unmatched)));
+    let out = call(&mut api, "step.apply", json!({ "step": merge }));
+    assert!(out["outcome"]["warnings"][0].as_str().unwrap().contains("0999"));
+    let st = out["state"].clone();
+    let wide = dir.path().join("wide.csv");
+    call(&mut api, "export.csv", json!({ "path": wide }));
+    let w = read_csv(&wide);
+    let rid = column(&w, "RespondentID");
+    let k10 = rid.iter().position(|x| x == "0010").unwrap();
+    let k7 = rid.iter().position(|x| x == "0007").unwrap();
+    assert_eq!((column(&w, "site")[k10].as_str(), column(&w, "no_site")[k10].as_str()), ("", "1"));
+    assert_eq!((column(&w, "site")[k7].as_str(), column(&w, "region")[k7].as_str(), column(&w, "no_site")[k7].as_str()), ("South", "2", "0"));
+
+    // The merge survives closing and opening the project, and a changed file is refused.
+    let folder = dir.path().join("study");
+    call(&mut api, "project.open", json!({ "folder": folder }));
+    let again = dir.path().join("again.csv");
+    call(&mut api, "export.csv", json!({ "path": again }));
+    assert_eq!(std::fs::read(&wide).unwrap(), std::fs::read(&again).unwrap());
+
+    // Stack the four satisfaction items into one row per item, then spread them back.
+    let pv = call(&mut api, "step.preview", json!({ "step": { "type": "stack", "groups": [{ "name": "sat", "vars": ids(&st, &SAT) }], "indexName": "item", "indexValues": [1, 2, 3, 4] } }));
+    assert_eq!(pv["rowsAfter"], 800);
+    let out = call(&mut api, "step.apply", json!({ "step": { "type": "stack", "groups": [{ "name": "sat", "vars": ids(&st, &SAT) }], "indexName": "item", "indexValues": [1, 2, 3, 4] } }));
+    let st2 = out["state"].clone();
+    assert_eq!(st2["rows"], 800);
+    // The fixture repeats two respondent IDs, so spreading on the ID alone is refused until they are dealt with.
+    let unstack = |st: &Value| json!({ "step": { "type": "unstack", "ids": [var_id(st, "RespondentID")], "index": var_id(st, "item"),
+        "levels": [1, 2, 3, 4], "values": [var_id(st, "sat")], "carry": ids(st, &["site", "no_site"]) } });
+    let e = api.call("step.apply", unstack(&st2)).unwrap_err();
+    assert!(e.message.contains("may appear once"), "{}", e.message);
+    let out = call(&mut api, "step.apply", json!({ "step": { "type": "flag", "name": "repeated_id", "rule": "RespondentID = \"0040\" or RespondentID = \"0121\"" } }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "excludeFlagged", "flag": var_id(&out["state"], "repeated_id") } }));
+    let out = call(&mut api, "step.apply", unstack(&st2));
+    assert_eq!(out["state"]["rows"], 196);
+    let back = dir.path().join("back.csv");
+    call(&mut api, "export.csv", json!({ "path": back }));
+    let b = read_csv(&back);
+    assert_eq!(b[0], vec!["RespondentID", "site", "no_site", "sat_1", "sat_2", "sat_3", "sat_4"]);
+    let kept: Vec<usize> = (0..rid.len()).filter(|&i| rid[i] != "0040" && rid[i] != "0121").collect();
+    assert_eq!(column(&b, "RespondentID"), kept.iter().map(|&i| rid[i].clone()).collect::<Vec<_>>());
+    for name in SAT {
+        let was = column(&w, name);
+        assert_eq!(column(&b, name), kept.iter().map(|&i| was[i].clone()).collect::<Vec<_>>(), "{} comes back unchanged", name);
+    }
+
+    // The R script repeats all three.
+    let path = dir.path().join("recipe.R");
+    call(&mut api, "export.r", json!({ "path": path }));
+    let r = std::fs::read_to_string(&path).unwrap();
+    r_balanced(&r).unwrap();
+    assert!(r.contains(&format!("pc_read_other(file.path(dirname(src), \"{}\"))", stored)));
+    let rscript = std::env::var("PRISMCODEBOOK_RSCRIPT").ok().or_else(|| {
+        std::process::Command::new("Rscript").arg("--version").output().ok().filter(|o| o.status.success()).map(|_| "Rscript".to_string())
+    });
+    if let Some(rscript) = rscript {
+        let work = dir.path().join("rrun");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::copy(fixture("wave1.csv"), work.join("wave1.csv")).unwrap();
+        std::fs::copy(&sites_path, work.join(&stored)).unwrap();
+        std::fs::copy(&path, work.join("recipe.R")).unwrap();
+        let out = std::process::Command::new(rscript).arg("recipe.R").current_dir(&work).output().unwrap();
+        assert!(out.status.success(), "R failed: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(read_csv(&work.join("clean-from-r.csv")), b, "R gives the same result");
+    } else {
+        eprintln!("Rscript not found; the generated script was checked for structure only");
+    }
+
+    // A file to merge that was changed outside the program stops the project from opening.
+    let p = folder.join("source").join(&stored);
+    let mut perm = std::fs::metadata(&p).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perm.set_readonly(false);
+    std::fs::set_permissions(&p, perm).unwrap();
+    std::fs::write(&p, sites.replace("South", "West")).unwrap();
+    let e = api.call("project.open", json!({ "folder": folder })).unwrap_err();
+    assert!(e.message.contains("no longer matches its hash"), "{}", e.message);
+}

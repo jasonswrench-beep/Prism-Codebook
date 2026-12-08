@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, ReactNode } from 'react';
-import { call, errorText } from './bridge';
+import { call, errorText, pickFile } from './bridge';
 import { Inline } from './Inline';
 import type { Preview, State, StepKind, Variable } from './types';
 import { parsePairs, toScalar } from './util';
@@ -21,6 +21,9 @@ const KINDS: { type: string; label: string }[] = [
   { type: 'flagAttention', label: 'Flag failed attention check' },
   { type: 'excludeFlagged', label: 'Exclude flagged rows' },
   { type: 'splitMultiple', label: 'Split multiple response' },
+  { type: 'stack', label: 'Stack repeated variables into rows' },
+  { type: 'unstack', label: 'Unstack rows into variables' },
+  { type: 'merge', label: 'Merge columns from another file' },
   { type: 'setValueLabels', label: 'Set value labels' },
   { type: 'setScale', label: 'Set scale membership' },
   { type: 'rename', label: 'Rename' },
@@ -80,6 +83,17 @@ export function VarPicker(props: {
   );
 }
 
+interface MergeFileInfo {
+  id: string;
+  file: string;
+  originalPath: string;
+  sheet?: string | null;
+  rows: number;
+  columns: { name: string; type: string; dateHint?: string | null; label: string; sample: string[] }[];
+}
+
+const MERGE_TYPES = ['csv', 'tsv', 'txt', 'xlsx', 'sav', 'dta'];
+
 function Field(props: { label: string; children: ReactNode; hint?: string }) {
   return (
     <label className="field">
@@ -118,6 +132,11 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Second and third variable lists, for unstacking (identifiers and carried variables).
+  const [ids, setIds] = useState<string[]>([]);
+  const [carry, setCarry] = useState<string[]>([]);
+  const [mfiles, setMfiles] = useState<MergeFileInfo[]>([]);
+  const [mcols, setMcols] = useState<string[]>([]);
   const numeric = state.variables.filter((v) => v.type === 'numeric');
   const flags = numeric.filter((v) => v.valueLabels.some((l) => l.label === 'Flagged'));
 
@@ -125,7 +144,29 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
   useEffect(() => {
     setPreview(null);
     setError(null);
-  }, [type, vars, f]);
+  }, [type, vars, f, ids, carry, mcols]);
+  useEffect(() => {
+    if (type === 'merge') call<MergeFileInfo[]>('merge.files').then(setMfiles, () => setMfiles([]));
+  }, [type]);
+  const mfile = mfiles.find((m) => m.id === (f.mfile ?? mfiles[0]?.id));
+  const byName = (n: string) => state.variables.find((v) => v.name.toLowerCase() === n.trim().toLowerCase());
+
+  async function addMergeFile() {
+    setError(null);
+    try {
+      const path = await pickFile('Choose a file to merge', MERGE_TYPES, 'Data file');
+      if (!path) return;
+      setBusy(true);
+      const r = await call<{ file: MergeFileInfo }>('merge.addFile', { path });
+      setMfiles([...mfiles, r.file]);
+      setF({ ...f, mfile: r.file.id });
+      setMcols([]);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const set = (k: string) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
   const v1 = vars[0] ?? '';
@@ -199,6 +240,41 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
         return { type, flag: need('flag', 'the flag variable') };
       case 'splitMultiple':
         return { type, var: needVars()[0], separator: f.separator || ';', prefix: need('prefix', 'a name prefix'), options: need('options', 'the options').split(/[;\n]/).map((s) => s.trim()).filter(Boolean) };
+      case 'stack': {
+        const groups = [{ name: need('name', 'a name for the stacked variable'), label: f.label ?? '', vars: needVars() }];
+        for (const line of (f.groups ?? '').split('\n').map((l) => l.trim()).filter(Boolean)) {
+          const [name, list] = line.split('=').map((x) => (x ?? '').trim());
+          if (!name || !list) throw new Error(`"${line}" needs a name, an equals sign and the variables, as in pay = pay_1, pay_2`);
+          groups.push({
+            name,
+            label: '',
+            vars: list.split(',').map((n) => {
+              const v = byName(n);
+              if (!v) throw new Error(`There is no variable named ${n.trim()}.`);
+              return v.id;
+            }),
+          });
+        }
+        const values = (f.indexValues ?? vars.map((_, i) => i + 1).join('; ')).split(/[;,]/).map((x) => toScalar(x)).filter((x) => x !== '');
+        return { type, groups, indexName: need('indexName', 'a name for the index variable'), indexLabel: f.indexLabel ?? '', indexValues: values };
+      }
+      case 'unstack': {
+        if (ids.length === 0) throw new Error('Choose the variables that identify a respondent.');
+        const levels = need('levels', 'the index values to make columns for').split(/[;,]/).map((x) => toScalar(x)).filter((x) => x !== '');
+        return { type, ids, index: need('index', 'the index variable'), levels, values: needVars(), carry };
+      }
+      case 'merge': {
+        if (!mfile) throw new Error('Add a file to merge first.');
+        const keys = [{ var: need('kvar', 'the key variable in this data'), column: need('kcol', 'the key column in the file') }];
+        if (f.kvar2 && f.kcol2) keys.push({ var: f.kvar2, column: f.kcol2 });
+        if (mcols.length === 0) throw new Error('Choose at least one column to bring in.');
+        const columns = mcols.map((c) => {
+          const info = mfile.columns.find((x) => x.name === c);
+          const dateFormat = info?.dateHint ?? undefined;
+          return { column: c, name: c, varType: dateFormat ? 'date' : info?.type === 'numeric' ? 'numeric' : 'text', dateFormat };
+        });
+        return { type, file: mfile.id, fileName: mfile.file, keys, columns, flagName: f.flagName || 'no_match', allowRepeats: f.allowRepeats === 'yes' };
+      }
       case 'setValueLabels':
         return { type, vars: needVars(), labels: parsePairs(f.labels ?? '') };
       case 'setScale':
@@ -249,7 +325,10 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
 
   const single = ['recode', 'standardize', 'splitMultiple', 'rename', 'relabel', 'toNumeric', 'toText', 'flagSpeed', 'flagAttention'].includes(type);
   const pickerVars = ['reverseCode', 'scaleScore', 'standardize', 'toText', 'flagSpeed', 'flagStraightline'].includes(type) ? numeric : type === 'toNumeric' ? state.variables.filter((v) => v.type === 'text') : state.variables;
-  const usesVars = !['compute', 'flag', 'excludeFlagged'].includes(type);
+  const usesVars = !['compute', 'flag', 'excludeFlagged', 'merge'].includes(type);
+  const pickerLabel = type === 'stack' ? 'Variables to stack, in position order' : type === 'unstack' ? 'Variables to spread into columns' : single ? 'Variable' : 'Variables';
+  const indexVar = state.variables.find((v) => v.id === f.index);
+  const indexLevels = indexVar ? indexVar.valueLabels.filter((l) => !indexVar.missing.codes.some((c) => String(c.value) === String(l.value))).map((l) => String(l.value)).join('; ') : '';
 
   return (
     <section className="stepbuilder" aria-labelledby="sb-title">
@@ -270,7 +349,7 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
         <span className="muted">Step {state.recipe.nextStep}. Previewing changes nothing.</span>
       </div>
       <div className="sb-body">
-        {usesVars && <VarPicker label={single ? 'Variable' : 'Variables'} vars={pickerVars} selected={single ? vars.slice(0, 1) : vars} onChange={setVars} single={single} />}
+        {usesVars && <VarPicker label={pickerLabel} vars={pickerVars} selected={single ? vars.slice(0, 1) : vars} onChange={setVars} single={single} />}
         <div className="sb-fields">
           {type === 'setMissing' && (
             <>
@@ -463,6 +542,125 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
               </Field>
             </>
           )}
+          {type === 'stack' && (
+            <>
+              <p className="muted small">
+                Each row becomes one row per position. Other variables repeat on every new row, and the source row number stays with each row.
+                {vars.length > 0 && ` Order: ${vars.map((id) => state.variables.find((v) => v.id === id)?.name ?? id).join(', ')}.`}
+              </p>
+              <Field label="Stacked variable name">
+                <input value={f.name ?? ''} onChange={set('name')} placeholder="sat" />
+              </Field>
+              <Field label="Label">
+                <input value={f.label ?? ''} onChange={set('label')} />
+              </Field>
+              <Field label="More groups (optional)" hint="One per line: name = variables in the same position order, as in pay = pay_1, pay_2, pay_3.">
+                <textarea value={f.groups ?? ''} onChange={set('groups')} rows={2} />
+              </Field>
+              <div className="row gap wrap">
+                <Field label="Index variable name">
+                  <input value={f.indexName ?? ''} onChange={set('indexName')} placeholder="wave" />
+                </Field>
+                <Field label="Index values" hint="One per position, separated by semicolons.">
+                  <input value={f.indexValues ?? vars.map((_, i) => i + 1).join('; ')} onChange={set('indexValues')} />
+                </Field>
+              </div>
+            </>
+          )}
+          {type === 'unstack' && (
+            <>
+              <p className="muted small">One row for each respondent, with one new variable per value of the index. Variables that are neither identifiers nor carried are left out, and the preview names them.</p>
+              <VarPicker label="Variables that identify a respondent" vars={state.variables} selected={ids} onChange={setIds} />
+              <Field label="Index variable">
+                <select value={f.index ?? ''} onChange={set('index')}>
+                  <option value="">Choose the index</option>
+                  {state.variables.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Index values to make columns for" hint="Separated by semicolons. Every row's index must be one of them.">
+                <input value={f.levels ?? indexLevels} onChange={set('levels')} placeholder="1; 2; 3" />
+              </Field>
+              <VarPicker label="Variables to carry (one value per respondent)" vars={state.variables} selected={carry} onChange={setCarry} />
+            </>
+          )}
+          {type === 'merge' && (
+            <>
+              <p className="muted small">Brings columns in from another file, matching rows on a key. Every row is kept; rows that find no match are flagged. The file is copied into the project and never changed.</p>
+              <div className="row gap wrap">
+                <Field label="File to merge">
+                  <select value={mfile?.id ?? ''} onChange={(e) => { setF({ ...f, mfile: e.target.value }); setMcols([]); }}>
+                    {mfiles.length === 0 && <option value="">None added yet</option>}
+                    {mfiles.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.file} ({m.rows} rows)
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <button type="button" onClick={addMergeFile} disabled={busy}>
+                  Add a file...
+                </button>
+              </div>
+              {mfile && (
+                <>
+                  {[['kvar', 'kcol', 'Match rows on'], ['kvar2', 'kcol2', 'And on (optional)']].map(([kv, kc, lab]) => (
+                    <div className="row gap wrap" key={kv}>
+                      <Field label={`${lab}: variable here`}>
+                        <select value={f[kv] ?? ''} onChange={set(kv)}>
+                          <option value="">Choose</option>
+                          {state.variables.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.name}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="column in the file">
+                        <select value={f[kc] ?? ''} onChange={set(kc)}>
+                          <option value="">Choose</option>
+                          {mfile.columns.map((c) => (
+                            <option key={c.name} value={c.name}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                    </div>
+                  ))}
+                  <fieldset className="varpicker">
+                    <legend>Columns to bring in</legend>
+                    <div className="varpicker-list" role="group" aria-label="Columns to bring in">
+                      {mfile.columns
+                        .filter((c) => c.name !== f.kcol && c.name !== f.kcol2)
+                        .map((c) => (
+                          <label key={c.name} className="varpicker-item">
+                            <input type="checkbox" checked={mcols.includes(c.name)} onChange={() => setMcols(mcols.includes(c.name) ? mcols.filter((x) => x !== c.name) : [...mcols, c.name])} />
+                            <span className="mono">{c.name}</span>
+                            <span className="muted">
+                              {' '}
+                              {c.dateHint ? `date (${c.dateHint})` : c.type}; {c.sample.filter(Boolean).slice(0, 3).join(', ')}
+                            </span>
+                          </label>
+                        ))}
+                    </div>
+                  </fieldset>
+                  <Field label="Flag for rows without a match">
+                    <input value={f.flagName ?? 'no_match'} onChange={set('flagName')} />
+                  </Field>
+                  <Field label="A key that appears more than once in the file">
+                    <select value={f.allowRepeats ?? 'no'} onChange={set('allowRepeats')}>
+                      <option value="no">Stops the step</option>
+                      <option value="yes">Repeats the row once for each match</option>
+                    </select>
+                  </Field>
+                </>
+              )}
+            </>
+          )}
           {type === 'setValueLabels' && (
             <Field label="Value labels" hint="value = label; separate with semicolons. Replaces the current labels.">
               <textarea value={f.labels ?? ''} onChange={set('labels')} rows={3} placeholder="1 = Strongly disagree; 2 = Disagree; 3 = Neither; 4 = Agree; 5 = Strongly agree; 99 = Prefer not to answer" />
@@ -527,13 +725,13 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
             </p>
           )}
         </div>
-        {preview && <PreviewPanel p={preview} />}
+        {preview && <PreviewPanel p={preview} rows={state.rows} />}
       </div>
     </section>
   );
 }
 
-function PreviewPanel({ p }: { p: Preview }) {
+function PreviewPanel({ p, rows }: { p: Preview; rows: number }) {
   if (!p.ok)
     return (
       <div className="preview" role="status">
@@ -549,6 +747,7 @@ function PreviewPanel({ p }: { p: Preview }) {
         <li>{p.rowsAffected} rows affected</li>
         <li>{p.changedValues} values changed</li>
         {p.rowsRemoved > 0 && <li>{p.rowsRemoved} rows leave this dataset version</li>}
+        {p.rowsAfter !== rows && <li>{rows} rows become {p.rowsAfter}</li>}
         {p.newVariables.length > 0 && <li>New: {p.newVariables.join(', ')}</li>}
       </ul>
       {p.warnings.map((w) => (

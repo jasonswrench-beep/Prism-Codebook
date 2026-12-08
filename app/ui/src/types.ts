@@ -213,6 +213,7 @@ export interface Preview {
   changedValues: number;
   rowsAffected: number;
   rowsRemoved: number;
+  rowsAfter: number;
   newVariables: string[];
   samples: { row: number; variable: string; before: string; after: string }[];
   warnings: string[];

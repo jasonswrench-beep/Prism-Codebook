@@ -502,7 +502,7 @@ pub fn read_bytes(b: &[u8]) -> Result<RawTable, String> {
     if !fl.is_empty() {
         notes.push(format!("File label: {}", fl));
     }
-    Ok(RawTable { columns, n_rows: n, notes })
+    Ok(RawTable { columns, n_rows: n, notes, ..Default::default() })
 }
 
 fn decompress(b: &[u8], words_per_case: usize, bias: f64, be: bool) -> Result<Vec<u8>, String> {
@@ -1193,7 +1193,7 @@ mod tests {
             Column { var: d, data: ColumnData::Text(vec![Some("2026-03-04".into()), None, Some("1999-12-31".into())]), sys_reasons: BTreeMap::new() },
             Column { var: t, data: ColumnData::Text(vec![Some(long.clone()), Some("caf\u{e9} \u{2603}".into()), Some("NA".into())]), sys_reasons: BTreeMap::new() },
         ];
-        Dataset { columns: cols, rows: vec![1, 2, 3] }
+        Dataset { columns: cols, rows: vec![1, 2, 3], ..Default::default() }
     }
 
     #[test]

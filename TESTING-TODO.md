@@ -10,11 +10,12 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 - [ ] Open an SPSS file written here in SPSS: labels, missing codes and ranges, measurement levels, dates and the custom attributes.
 - [ ] Open an Excel file written here: the Data, Variables and Value labels sheets.
 - [ ] Make a shareable copy from a realistic synthetic file with addresses, dates of birth and free text, and read the masking record and disclosure review as a data steward would: are the suggestions sensible, is anything missed, and is the wording clear?
+- [ ] Stack, unstack and merge on the screens: the step builder's three forms were type-checked and built but not yet used in the window or the browser. Try a merge with a second key, a merge file in Excel, and stacking two groups at once.
 - [ ] Link a real scale saved by Prism Survey (not only the synthetic `tests/fixtures/trust.pscale`), including one with a recode table, a semantic differential and items only suggested for reversal, and check the plan against the scale's published scoring.
 
 ## Needs software not on the build computer
 
-- [ ] Install R and run `cargo test -p prismcodebook-api r_export`: with `Rscript` on the path the test runs the exported R script on the synthetic survey and compares every value with the canonical CSV.
+- [x] Run the exported R script with R 4.6.1 (`PRISMCODEBOOK_RSCRIPT` set to its `Rscript.exe`, since R is not on the path): `r_export_repeats_every_step` and `merge_stack_and_unstack_keep_every_row_accounted_for` both compare every value with the canonical CSV and pass.
 - [ ] Compare profile statistics and scale scores with R directly (the acceptance test uses an independent computation instead). A script would read the canonical CSV and the sidecar dictionary, set the declared codes to NA, and compare mean, sd, quantile type 7 and the scale scores.
 - [ ] Read `.sav` files written by other programs beyond the reference files already tried, especially files with very long strings, multiple-response sets and `.zsav` compression. Set `PRISMCODEBOOK_EXTERNAL_SAV` to a folder of them and run `cargo test -p prismcodebook-io -- --ignored`.
 

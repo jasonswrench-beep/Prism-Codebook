@@ -44,6 +44,8 @@ pub struct RawTable {
     pub columns: Vec<RawColumn>,
     pub n_rows: usize,
     pub notes: Vec<String>,
+    /// Other files the recipe's steps read (files to merge), attached by the caller.
+    pub lookups: Lookups,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -383,7 +385,7 @@ fn similarity(a: &str, b: &str) -> f64 {
 
 /// Converts a raw column to the type the import settings ask for. Returns the data and any values that would not
 /// convert (in which case the column keeps the type it reads as).
-fn convert(raw: &RawColumn, want: VarType, date_format: Option<&str>) -> (ColumnData, VarType, Vec<String>, BTreeMap<usize, String>) {
+pub(crate) fn convert(raw: &RawColumn, want: VarType, date_format: Option<&str>) -> (ColumnData, VarType, Vec<String>, BTreeMap<usize, String>) {
     let mut reasons = BTreeMap::new();
     match (&raw.data, want) {
         (ColumnData::Num(v), VarType::Numeric) => (ColumnData::Num(v.clone()), VarType::Numeric, vec![], reasons),
@@ -504,7 +506,7 @@ pub fn build_dataset(raw: &RawTable, spec: &ImportSpec, extra_mappings: &[(Strin
         let sv = assigned.iter().find(|(j, _)| *j == i).map(|(_, s)| *s);
         order.push((i, sv));
     }
-    let mut ds = Dataset { columns: Vec::new(), rows: (1..=raw.n_rows).collect() };
+    let mut ds = Dataset { columns: Vec::new(), rows: (1..=raw.n_rows).collect(), lookups: raw.lookups.clone() };
     // Guessing and converting are per column, so they run in parallel; the rest stays in file order.
     let guesses: Vec<Option<ColumnGuess>> = par_map(&order, |(i, sv)| if sv.is_none() { Some(guess_column(&raw.columns[*i])) } else { None });
     let wants: Vec<(VarType, Option<String>)> = order
@@ -597,6 +599,7 @@ mod tests {
             ],
             n_rows: 2,
             notes: vec![],
+            lookups: Default::default(),
         }
     }
 

@@ -32,6 +32,9 @@
 //!   share.suggest { k? }                                                    -> { suggestions, disclosure, k }
 //!   share.preview { spec, quasi?, k? }                                      -> { record, disclosure }
 //!   share.export { spec, name, quasi?, k? }                                 -> { folder, files, linkFile? }
+//!   merge.addFile { path, sheet? }                                          -> { file, state }
+//!   merge.files                                                             -> [MergeFileInfo]
+//!   merge.check { step }                                                    -> MergeCheck
 
 pub mod project;
 
@@ -46,7 +49,7 @@ use prismcodebook_core::report::{self, ReplayReport};
 use prismcodebook_core::steps::{describe_missing, StepKind};
 use prismcodebook_core::table::{self, ImportSpec, RawTable, SourceFormat, SourceVar};
 use prismcodebook_io::{self as io, ReadOptions};
-use project::{now, write_bytes, write_text, Project, ProjectFile, SourceEntry, PROJECT_FORMAT};
+use project::{now, write_bytes, write_text, MergeFile, Project, ProjectFile, SourceEntry, PROJECT_FORMAT};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -253,6 +256,19 @@ impl Api {
                 Ok(json!({ "record": record, "disclosure": share::disclosure(&copy, Some(&quasi), k) }))
             }
             "share.export" => self.share_export(&a),
+            "merge.addFile" => self.merge_add_file(&a),
+            "merge.files" => {
+                let l = self.l()?;
+                Ok(json!(l.project.file.merge_files.iter().map(|m| merge_file_info(m, l.raw.lookups.get(&m.entry.id))).collect::<Vec<_>>()))
+            }
+            "merge.check" => {
+                let kind = self.step_from(&a)?;
+                let l = self.l()?;
+                match &kind {
+                    StepKind::Merge { file, file_name, keys, columns, flag_name, .. } => Ok(serde_json::to_value(prismcodebook_core::reshape::merge_check(file, file_name, keys, columns, flag_name, &l.ds).map_err(|e| ApiError::new("step", e))?).unwrap()),
+                    _ => Err(ApiError::new("args", "merge.check takes a merge step")),
+                }
+            }
             _ => Err(ApiError::new("unknown", format!("there is no command `{}`", cmd))),
         }
     }
@@ -278,7 +294,8 @@ impl Api {
         let bytes = project.source_bytes()?;
         let _ = bytes;
         let src = project.source().clone();
-        let read = io::read(&project.source_path(&src), src.format, &ReadOptions::from_spec(&project.recipe.import))?;
+        let mut read = io::read(&project.source_path(&src), src.format, &ReadOptions::from_spec(&project.recipe.import))?;
+        read.table.lookups = std::sync::Arc::new(merge_tables(&project)?);
         let (ds, run, _) = recipe::run(&project.recipe, &read.table, &Decisions::default());
         self.loaded = Some(Loaded { project, raw: read.table, ds, run });
         self.replay = None;
@@ -518,7 +535,7 @@ impl Api {
         let recipe = Recipe::new(spec, &ts);
         let project = Project {
             folder: folder.clone(),
-            file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![entry], active_source: "src1".into() },
+            file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![entry], active_source: "src1".into(), merge_files: vec![] },
             recipe,
         };
         project.save()?;
@@ -756,6 +773,28 @@ impl Api {
         Ok(json!({ "files": files, "warnings": warnings }))
     }
 
+    /// Copies a file into the project so merge steps can bring in its columns. The file is stored read-only, like the
+    /// source, and its hash is checked each time the project opens.
+    fn merge_add_file(&mut self, a: &Value) -> R<Value> {
+        let path = PathBuf::from(s_arg(a, "path")?);
+        let format = io::detect_format(&path)?;
+        let sheet = opt_s(a, "sheet");
+        // Read it first, so a file that cannot be read is never stored.
+        let read = io::read(&path, format, &ReadOptions { sheet: sheet.clone(), ..Default::default() })?;
+        let l = self.loaded.as_mut().ok_or_else(no_project)?;
+        let id = format!("m{}", l.project.file.merge_files.len() + 1);
+        let (entry, _) = Project::store_source(&l.project.folder, &path, &id, format, &now())?;
+        let m = MergeFile { entry, sheet: read.sheet.clone().or(sheet) };
+        let info = merge_file_info(&m, Some(&read.table));
+        l.project.file.merge_files.push(m);
+        l.project.save()?;
+        let mut lookups = (*l.raw.lookups).clone();
+        lookups.insert(id, read.table);
+        l.raw.lookups = std::sync::Arc::new(lookups);
+        self.rerun()?;
+        Ok(json!({ "file": info, "state": self.state()? }))
+    }
+
     fn replay_start(&mut self, a: &Value) -> R<Value> {
         let path = PathBuf::from(s_arg(a, "path")?);
         let (recipe, from_project) = match opt_s(a, "recipePath") {
@@ -765,7 +804,11 @@ impl Api {
         let format = io::detect_format(&path)?;
         // The new wave is read with the recipe's header row and sheet; delimiter and encoding are detected again.
         let opts = ReadOptions { delimiter: None, encoding: None, sheet: recipe.import.sheet.clone(), header_row: Some(recipe.import.header_row) };
-        let read = io::read(&path, format, &opts).or_else(|e| if opts.sheet.is_some() { io::read(&path, format, &ReadOptions { sheet: None, ..opts.clone() }) } else { Err(e) })?;
+        let mut read = io::read(&path, format, &opts).or_else(|e| if opts.sheet.is_some() { io::read(&path, format, &ReadOptions { sheet: None, ..opts.clone() }) } else { Err(e) })?;
+        // A new wave merges the same files the project holds.
+        if from_project {
+            read.table.lookups = self.l()?.raw.lookups.clone();
+        }
         let (ds, run, updated) = recipe::run(&recipe, &read.table, &Decisions::default());
         self.replay = Some(ReplaySession { path, format, raw: read.table, recipe, decisions: Decisions::default(), ds, run, updated, from_project });
         self.replay_state()
@@ -838,7 +881,7 @@ impl Api {
             l.project
         } else {
             let name = opt_s(a, "name").unwrap_or_else(|| folder.file_name().and_then(|f| f.to_str()).unwrap_or("Codebook project").to_string());
-            Project { folder: folder.clone(), file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![], active_source: String::new() }, recipe: updated.clone() }
+            Project { folder: folder.clone(), file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![], active_source: String::new(), merge_files: vec![] }, recipe: updated.clone() }
         };
         let id = format!("src{}", project.file.sources.len() + 1);
         let (entry, _): (SourceEntry, _) = Project::store_source(&folder, &path, &id, format, &ts)?;
@@ -856,6 +899,37 @@ impl Api {
         self.open(&folder)?;
         self.state()
     }
+}
+
+/// Reads every file to merge that the project holds, by its ID.
+fn merge_tables(project: &Project) -> R<std::collections::BTreeMap<String, RawTable>> {
+    let mut out = std::collections::BTreeMap::new();
+    for m in &project.file.merge_files {
+        project.merge_file_bytes(m)?;
+        let read = io::read(&project.source_path(&m.entry), m.entry.format, &ReadOptions { sheet: m.sheet.clone(), ..Default::default() })?;
+        out.insert(m.entry.id.clone(), read.table);
+    }
+    Ok(out)
+}
+
+fn merge_file_info(m: &MergeFile, t: Option<&RawTable>) -> Value {
+    let cols: Vec<Value> = t
+        .map(|t| {
+            table::guess_columns(t)
+                .iter()
+                .zip(t.columns.iter())
+                .map(|(g, c)| json!({ "name": c.name, "type": g.var_type, "dateHint": g.date_format_hint, "label": c.label, "sample": (0..t.n_rows.min(5)).map(|r| cell_text(c.data.get(r))).collect::<Vec<_>>() }))
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "id": m.entry.id,
+        "file": m.entry.file.trim_start_matches("source/"),
+        "originalPath": m.entry.original_path,
+        "sheet": m.sheet,
+        "rows": t.map(|t| t.n_rows).unwrap_or(0),
+        "columns": cols,
+    })
 }
 
 fn apply_choices(spec: &mut ImportSpec, choices: &[ColumnChoice]) -> R<()> {
