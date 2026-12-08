@@ -670,3 +670,13 @@ li.res-failed {
   align-items: center;
   gap: 0.4rem;
 }
+
+ul.plain,
+ol.plain {
+  list-style: none;
+  padding-left: 0;
+}
+ol.plain > li,
+ul.plain > li {
+  margin-bottom: 0.6rem;
+}

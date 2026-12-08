@@ -301,6 +301,41 @@ impl StepKind {
         }
     }
 
+    /// The same step with every variable ID it reads or changes replaced by `f(id)`, for using a step in another
+    /// project. Names, labels and values are kept.
+    pub fn map_ids(&self, f: &dyn Fn(&str) -> String) -> StepKind {
+        let mut k = self.clone();
+        let all = |v: &mut Vec<String>| v.iter_mut().for_each(|x| *x = f(x));
+        match &mut k {
+            StepKind::SetMissing { vars, .. }
+            | StepKind::SetValueLabels { vars, .. }
+            | StepKind::SetLevel { vars, .. }
+            | StepKind::SetScale { vars, .. }
+            | StepKind::ReverseCode { vars, .. } => all(vars),
+            StepKind::Rename { var, .. }
+            | StepKind::Relabel { var, .. }
+            | StepKind::ToNumeric { var, .. }
+            | StepKind::ToText { var }
+            | StepKind::Recode { var, .. }
+            | StepKind::Standardize { var, .. }
+            | StepKind::SplitMultiple { var, .. }
+            | StepKind::FlagSpeed { var, .. }
+            | StepKind::FlagAttention { var, .. } => *var = f(var),
+            StepKind::ScaleScore { items, .. } | StepKind::FlagStraightline { items, .. } => all(items),
+            StepKind::Compute { formula: rule, .. } | StepKind::Flag { rule, .. } => *rule = formula::remap(rule, f),
+            StepKind::ExcludeFlagged { flag } => *flag = f(flag),
+            StepKind::Stack { groups, .. } => groups.iter_mut().for_each(|g| all(&mut g.vars)),
+            StepKind::Unstack { ids, index, values, carry, .. } => {
+                all(ids);
+                *index = f(index);
+                all(values);
+                all(carry);
+            }
+            StepKind::Merge { keys, .. } => keys.iter_mut().for_each(|key| key.var = f(&key.var)),
+        }
+        k
+    }
+
     /// How many new variables the step creates.
     pub fn creates_count(&self) -> usize {
         match self {

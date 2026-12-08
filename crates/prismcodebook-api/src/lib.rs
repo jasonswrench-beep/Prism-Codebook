@@ -30,6 +30,8 @@
 //!   scale.read { path, stem? }                                              -> ScaleRead
 //!   scale.plan { path, mapping, options? }                                  -> Plan
 //!   scale.apply { path, mapping, options? }                                 -> { added, notes, state }
+//!   recipe.adoptPlan { path, mapping?, steps? }                             -> { from, plan }
+//!   recipe.adopt { path, mapping?, steps? }                                 -> { from, plan, state }
 //!   template.write { path }                                                 -> { files }
 //!   template.plan { path, sheet? }                                          -> template::Plan
 //!   template.apply { path, sheet? }                                         -> { added, notes, state }
@@ -54,6 +56,7 @@ use prismcodebook_core::share;
 use prismcodebook_core::recipe::{self, cell_text, describe_step, Decisions, Recipe, Run};
 use prismcodebook_core::report::{self, ReplayReport};
 use prismcodebook_core::steps::{describe_missing, StepKind};
+use prismcodebook_core::adopt;
 use prismcodebook_core::template;
 use prismcodebook_core::table::{self, ImportSpec, RawTable, SourceFormat, SourceVar};
 use prismcodebook_io::{self as io, ReadOptions};
@@ -264,6 +267,14 @@ impl Api {
                 Ok(serde_json::to_value(template::plan(&t, &self.l()?.ds)).unwrap())
             }
             "template.apply" => self.template_apply(&a),
+            "recipe.adoptPlan" => {
+                let (other, from) = read_other_recipe(&a)?;
+                let l = self.l()?;
+                let (mapping, chosen) = adopt_args(&a);
+                let out = adopt::adopt(&other, &l.project.recipe, &l.ds, &mapping, chosen.as_deref(), &|_| String::new(), &now());
+                Ok(json!({ "from": from, "plan": out.plan }))
+            }
+            "recipe.adopt" => self.recipe_adopt(&a),
             "share.suggest" => {
                 let ds = &self.l()?.ds;
                 let k = a.get("k").and_then(|v| v.as_u64()).unwrap_or(share::DEFAULT_K as u64) as usize;
@@ -470,6 +481,30 @@ impl Api {
             template::from_rows(&rows).map_err(bad)?
         };
         Ok((t, file))
+    }
+
+    /// Adds the steps of another recipe that can run here, as one new recipe version.
+    fn recipe_adopt(&mut self, a: &Value) -> R<Value> {
+        let (other, from) = read_other_recipe(a)?;
+        let (mapping, chosen) = adopt_args(a);
+        let l = self.loaded.as_mut().ok_or_else(no_project)?;
+        let stamp = now();
+        let note = |step: &str| format!("From step {} of the recipe of {}.", step, from);
+        let mut out = adopt::adopt(&other, &l.project.recipe, &l.ds, &mapping, chosen.as_deref(), &note, &stamp);
+        if out.plan.added() == 0 {
+            return Err(ApiError::new("adopt", "none of the chosen steps can run in this project; the plan says why"));
+        }
+        let base = l.project.recipe.version;
+        let first = out.recipe.steps[l.project.recipe.steps.len()].id.clone();
+        let last = out.recipe.steps.last().map(|s| s.id.clone()).unwrap_or_default();
+        out.recipe.history.retain(|h| h.version <= base);
+        out.recipe.version = base + 1;
+        let span = if first == last { format!("step {}", first) } else { format!("steps {} to {}", first, last) };
+        out.recipe.history.push(recipe::VersionEntry { version: base + 1, date: stamp, summary: format!("Added {} from the recipe of {}", span, from) });
+        l.project.recipe = out.recipe;
+        l.project.save_recipe()?;
+        self.rerun()?;
+        Ok(json!({ "from": from, "plan": out.plan, "state": self.state()? }))
     }
 
     /// Adds every step of the template's plan, or none, as one new recipe version.
@@ -1210,3 +1245,41 @@ fn spss_stamp(iso: &str) -> (String, String) {
     (format!("{} {} {}", d, months[(m.max(1) - 1).min(11)], y), t.to_string())
 }
 
+/// Another project's recipe: `path` is a recipe file, a project folder or its `project.json`. Also returns how to name
+/// it in notes: the project's name, or the file's name, with the recipe's version.
+fn read_other_recipe(a: &Value) -> R<(Recipe, String)> {
+    let path = PathBuf::from(s_arg(a, "path")?);
+    let folder = if path.is_dir() {
+        Some(path.clone())
+    } else if path.file_name().map(|f| f == "project.json").unwrap_or(false) {
+        path.parent().map(|p| p.to_path_buf())
+    } else {
+        None
+    };
+    let (file, from) = match &folder {
+        Some(f) => {
+            let name = std::fs::read_to_string(f.join("project.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(|s| s.to_string()))
+                .ok_or_else(|| ApiError::new("io", format!("{} is not a Prism Codebook project folder", f.display())))?;
+            (f.join("recipe.json"), format!("the project \"{}\"", name))
+        }
+        None => (path.clone(), path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()),
+    };
+    let text = std::fs::read_to_string(&file).map_err(|e| ApiError::new("io", format!("{} could not be read: {}", file.display(), e)))?;
+    let r = Recipe::from_json(&text).map_err(|e| ApiError::new("recipe", e))?;
+    let from = format!("{} (version {})", from, r.version);
+    Ok((r, from))
+}
+
+/// `mapping` (`{ otherId: idHere }`) and `steps` (the other recipe's step IDs to use; all when absent).
+fn adopt_args(a: &Value) -> (std::collections::BTreeMap<String, String>, Option<Vec<String>>) {
+    let mapping = a
+        .get("mapping")
+        .and_then(|m| m.as_object())
+        .map(|m| m.iter().filter_map(|(k, v)| v.as_str().filter(|s| !s.is_empty()).map(|s| (k.clone(), s.to_string()))).collect())
+        .unwrap_or_default();
+    let chosen = a.get("steps").and_then(|s| s.as_array()).map(|s| s.iter().filter_map(|x| x.as_str().map(|x| x.to_string())).collect());
+    (mapping, chosen)
+}

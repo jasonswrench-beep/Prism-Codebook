@@ -969,3 +969,75 @@ fn a_dictionary_template_describes_many_variables_at_once_and_carries_to_another
     // Applying it again changes nothing.
     assert_eq!(call(&mut other, "template.plan", json!({ "path": dict }))["steps"].as_array().unwrap().len(), 0);
 }
+
+#[test]
+fn steps_from_another_project_are_matched_by_original_name_and_never_guessed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut a, sa) = build_wave1(dir.path());
+    let other = dir.path().join("study");
+    let t4_a = var_id(&sa, "trust_4");
+
+    // Project B comes from a file where trust_4 is called trust4, and has a step of its own.
+    let mut b = Api::new();
+    let sb = call(&mut b, "project.create", json!({ "folder": dir.path().join("b"), "name": "Wave 2 study", "path": fixture("wave2_renamed.csv") }));
+    call(&mut b, "step.apply", json!({ "step": { "type": "relabel", "var": var_id(&sb, "age"), "label": "Age in years" } }));
+
+    let p = call(&mut b, "recipe.adoptPlan", json!({ "path": other }))["plan"].clone();
+    let src = p["sources"].as_array().unwrap().iter().find(|s| s["id"] == t4_a).unwrap();
+    assert!(src["var"].is_null(), "trust_4 has no match by original name: {}", src);
+    assert_eq!(src["used"], true);
+    let outcome = |p: &Value, step: &str| p["steps"].as_array().unwrap().iter().find(|s| s["step"] == step).unwrap().clone();
+    let s1 = outcome(&p, "s1");
+    assert_eq!(s1["outcome"], "leftOut");
+    assert!(s1["reason"].as_str().unwrap().contains("`trust_4`, which has no variable here"), "{}", s1);
+    // The satisfaction score reads values the missing declarations and the reversal would have set.
+    let s5 = outcome(&p, "s5");
+    assert_eq!(s5["outcome"], "leftOut");
+    assert!(s5["reason"].as_str().unwrap().contains("the values step s1 sets in"), "{}", s5);
+    assert!(s5["reason"].as_str().unwrap().contains("step s3"), "{}", s5);
+    // The speeder flag needs nothing that is missing.
+    assert_eq!(outcome(&p, "s6")["outcome"], "added");
+
+    // With trust4 chosen for trust_4, every step comes across, numbered after B's own step.
+    let t4_b = var_id(&sb, "trust4");
+    let args = json!({ "path": other, "mapping": { t4_a.clone(): t4_b } });
+    let p = call(&mut b, "recipe.adoptPlan", args.clone())["plan"].clone();
+    for st in p["steps"].as_array().unwrap() {
+        assert_eq!(st["outcome"], "added", "{}", st);
+    }
+    assert_eq!(outcome(&p, "s1")["id"], "s2");
+    let version = call(&mut b, "project.state", json!({}))["recipe"]["version"].as_u64().unwrap();
+    let out = call(&mut b, "recipe.adopt", args);
+    let s = &out["state"];
+    assert_eq!(s["recipe"]["version"].as_u64().unwrap(), version + 1);
+    assert_eq!(s["recipe"]["steps"].as_array().unwrap().len(), 7);
+    let last = s["recipe"]["history"].as_array().unwrap().last().unwrap()["summary"].as_str().unwrap().to_string();
+    assert!(last.contains("steps s2 to s7 from the recipe of the project \"Synthetic study\""), "{}", last);
+    let reverse = s["recipe"]["steps"].as_array().unwrap().iter().find(|st| st["id"] == "s4").unwrap();
+    assert!(reverse["note"].as_str().unwrap().starts_with("From step s3 of the recipe of the project \"Synthetic study\""), "{}", reverse);
+    assert!(reverse["note"].as_str().unwrap().ends_with("Negatively worded items"));
+
+    // The values are the ones a replay of the same recipe on the same file gives.
+    let r = call(&mut a, "replay.start", json!({ "path": fixture("wave2_renamed.csv") }));
+    assert_eq!(r["complete"], false);
+    call(&mut a, "replay.decide", json!({ "decisions": { "mappings": [{ "id": t4_a, "column": "trust4" }] } }));
+    call(&mut a, "replay.accept", json!({}));
+    let (pa, pb) = (dir.path().join("a.csv"), dir.path().join("b.csv"));
+    call(&mut a, "export.csv", json!({ "path": pa }));
+    call(&mut b, "export.csv", json!({ "path": pb }));
+    let (ra, rb) = (read_csv(&pa), read_csv(&pb));
+    for name in ["trust_2", "sat_3", "trust", "satisfaction", "speeder"] {
+        assert_eq!(column(&ra, name), column(&rb, name), "{}", name);
+    }
+    assert_eq!(column(&ra, "trust_4"), column(&rb, "trust4"));
+
+    // A step chosen without the step that makes its input is left out and says which step to add.
+    let p = call(&mut b, "recipe.adoptPlan", json!({ "path": other, "steps": ["s1", "s2"] }))["plan"].clone();
+    assert_eq!(outcome(&p, "s4")["outcome"], "notChosen");
+    let mut c = Api::new();
+    call(&mut c, "project.create", json!({ "folder": dir.path().join("c"), "name": "C", "path": fixture("wave1.csv") }));
+    let p = call(&mut c, "recipe.adoptPlan", json!({ "path": other.join("recipe.json"), "steps": ["s6"] }))["plan"].clone();
+    assert_eq!(outcome(&p, "s6")["outcome"], "added");
+    let e = c.call("recipe.adopt", json!({ "path": other, "steps": ["s99"] })).unwrap_err();
+    assert!(e.message.contains("none of the chosen steps"), "{}", e.message);
+}

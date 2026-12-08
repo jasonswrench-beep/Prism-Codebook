@@ -274,6 +274,27 @@ pub fn display(bound: &str, ds: &Dataset) -> String {
     out
 }
 
+/// A bound formula with each `{id}` replaced by `{f(id)}`; everything else is kept as written.
+pub fn remap(bound: &str, f: &dyn Fn(&str) -> String) -> String {
+    let toks = match tokenize(bound) {
+        Ok(t) => t,
+        Err(_) => return bound.to_string(),
+    };
+    let mut out = String::new();
+    let mut last = 0;
+    for t in &toks {
+        if let Tok::Id(id) = &t.tok {
+            out.push_str(&bound[last..t.start]);
+            out.push('{');
+            out.push_str(&f(id));
+            out.push('}');
+            last = t.end;
+        }
+    }
+    out.push_str(&bound[last..]);
+    out
+}
+
 /// The variable IDs a bound formula refers to, in order of first use.
 pub fn references(bound: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
