@@ -1,0 +1,57 @@
+# Command layer
+
+The window, the development bridge and the tests all call one function: `Api::call(cmd, args)` in `crates/prismcodebook-api`, with a JSON object in and JSON out. An error comes back as `{ "code": "...", "message": "..." }`, where the message is a plain sentence the interface can show as it is.
+
+At most one project is open at a time. Commands that need one fail with code `project` when none is open.
+
+## Import and projects
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `import.preview` | `path`; optional `sheet`, `headerRow`, `delimiter`, `encoding` | How the file was read, each column's guessed type, level and role with the reason, and the first values |
+| `project.create` | `folder` (new or empty), `path` (the data file), `spec` (the import settings as confirmed), optional `name` | The project state. The source is copied into `source/`, made read-only, and its SHA-256 recorded |
+| `project.open` | `folder` | The project state. The source's hash is checked first; a changed source stops with an error |
+| `project.close` | none | `{}` |
+| `project.state` | none | `{ "open": false }` or the full state: name, rows, variables, recipe with steps and history |
+
+## Data and profile
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `data.page` | `start`, `count` (at most 2000), optional `columns` (variable IDs) | Rows with each cell's text and kind (valid, declared missing, system missing) |
+| `variable.profile` | `id` | Counts, frequencies, summary statistics (R defaults), values outside the declared options, and a text alternative for the chart |
+| `profile.file` | none | Missing values per variable and per row, the most common missingness patterns, identical rows and repeated identifiers |
+| `formula.check` | `text` | Whether a compute formula reads, with the variables it uses |
+
+## Steps
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `step.preview` | `step` (a step kind with its settings) | What the step would change: a summary, counts and a sample of values before and after. Nothing is changed |
+| `step.apply` | `step`, optional `note` | The new state. The step is added to the recipe and a new recipe version is saved in `recipe-versions/` |
+| `step.remove` | `id` | The new state. A step that a later step needs (a variable it creates or a value it sets) cannot be removed: the recipe is run without it first, and if a later step would stop, the removal is refused with the reason |
+| `step.note` | `id`, `note` | The new state |
+
+Step kinds: `setMissing`, `rename`, `relabel`, `setValueLabels`, `setLevel`, `setScale`, `toNumeric`, `toText`, `recode`, `reverseCode`, `scaleScore`, `compute`, `standardize`, `flag`, `excludeFlagged`, `splitMultiple`. The fields of each are in `crates/prismcodebook-core/src/steps.rs`.
+
+## Exports
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `export.csv` | `path` | Writes the canonical CSV and `<name>.dictionary.json` beside it |
+| `export.dictionary` | `path`, `format` (`json`, `csv` or `html`) | Writes the dictionary |
+| `export.report` | `path`, `format` (`html` or `md`) | Writes the cleaning report |
+| `export.spss`, `export.xlsx` | `path`, `confirm` | Without `confirm: true`, returns `needsConfirm` with the list of what the format loses and writes nothing |
+| `export.lossCheck` | `format` (`spss` or `xlsx`) | The list of losses only |
+| `export.all` | none | Writes CSV, dictionary (JSON, CSV, HTML), report (HTML, Markdown) and recipe into `exports/` |
+| `recipe.export` | `path` | Writes the current recipe |
+
+## Replay
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `replay.start` | `path` (the new file); `recipePath` when no project is open, otherwise the open project's recipe is used | The replay state |
+| `replay.decide` | `decisions`: `mappings` (column to variable ID), `skips` (step ID with a reason), `updates` (step ID with new settings) | The replay state after running again with these decisions |
+| `replay.state` | none | Each step with its result (`reproduced`, `stopped`, `skipped`, `failed`, `notRun`), what changed for a stopped step, unmatched columns with candidates, and whether the run is complete |
+| `replay.accept` | `folder` when no project is open | Refused unless every step ran. Makes the new file the project's source, saves the decided recipe as a new version and the replay report in `replays/` |
+| `replay.cancel` | none | `{}` |

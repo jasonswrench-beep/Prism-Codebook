@@ -1,0 +1,20 @@
+# Testing still to do
+
+Checks that the automatic tests do not cover, for Jason or a later session.
+
+## Needs a person
+
+- [ ] Start the window with `RUN PRISM CODEBOOK.bat` and walk through import, a few steps, export and a replay with the files in `tests/fixtures`. The screens were tried in a browser through the development bridge; the window itself was compiled but not yet opened.
+- [ ] Use every screen with the keyboard only, and with NVDA: the import table, the variable list, the grid (arrow keys, Home, End, Page Up and Page Down), the step builder, the replay decisions and the loss confirmation.
+- [ ] Check the dictionary web page and the cleaning report with a screen reader.
+- [ ] Open an SPSS file written here in SPSS: labels, missing codes and ranges, measurement levels, dates and the custom attributes.
+- [ ] Open an Excel file written here: the Data, Variables and Value labels sheets.
+
+## Needs software not on the build computer
+
+- [ ] Compare profile statistics and scale scores with R directly (the acceptance test uses an independent computation instead). A script would read the canonical CSV and the sidecar dictionary, set the declared codes to NA, and compare mean, sd, quantile type 7 and the scale scores.
+- [ ] Read `.sav` files written by other programs beyond the reference files already tried, especially files with very long strings, multiple-response sets and `.zsav` compression. Set `PRISMCODEBOOK_EXTERNAL_SAV` to a folder of them and run `cargo test -p prismcodebook-io -- --ignored`.
+
+## Larger files
+
+- [ ] Import and scroll a file of 100,000 rows and 500 columns; time the import, a step preview and the canonical CSV export.

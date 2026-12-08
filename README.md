@@ -1,0 +1,47 @@
+# Prism Codebook
+
+The quantitative data-preparation tool of the Prism suite. It imports a raw data file, documents every variable, applies cleaning and scoring steps without touching the original, and exports a clean dataset, a portable dictionary and a recipe that repeats every step on the next wave.
+
+Everything runs on your computer. Nothing is sent anywhere.
+
+## What it does
+
+- **Imports** CSV (any common separator and encoding, including exports with a name row, a question-text row and an import-ID row), Excel workbooks and SPSS `.sav` and `.zsav` files.
+- **Keeps the original.** The source file is copied into the project, made read-only and identified by its SHA-256. Every change is a step in the recipe; nothing is deleted silently (rows are flagged first and excluded in a separate step).
+- **Documents every variable**: ID, original name, name, label, type, measurement level, value labels, missing codes and their meanings, scale membership, notes, and a plain-language account of what was done to it.
+- **Steps**: set missing values, rename, relabel, value labels, measurement level, scale membership, convert between text and numbers, recode, reverse code, scale scores with a minimum number of answered items, computed variables, standardizing and centering, flagging rows by rule, excluding flagged rows, and splitting multiple-response answers. Each step can be previewed before it is applied.
+- **Profiles** the data: counts, frequencies and summary statistics for each variable, missing values by variable and by respondent, missingness patterns, values outside the declared options, identical rows and repeated identifiers.
+- **Exports** a canonical CSV (the same source and recipe always give the same bytes) with a sidecar dictionary, SPSS and Excel files (after listing anything the format cannot hold), the dictionary as JSON, CSV or an accessible web page, a cleaning report for a methods appendix, and the recipe.
+- **Replays** the recipe on a new wave. A step whose inputs changed (a column missing or renamed, a type changed, a response scale that is no longer the same) stops the replay and says why. Each decision is recorded in a new recipe version.
+
+## Using it
+
+| Script | What it does |
+|---|---|
+| `RUN PRISM CODEBOOK.bat` | Starts the window from the source. The first start compiles it, which takes a few minutes. |
+| `TEST PRISM CODEBOOK.bat` | Runs the engine's tests, the interface's type check and build, and the licence check. |
+
+Building needs Rust (1.92 or later) and Node.js. There is no installer yet.
+
+The command-line tool can replay a recipe without the window:
+
+```
+prismcodebook replay --recipe recipe.json --source wave2.csv --out wave2-project --csv wave2-clean.csv
+```
+
+## Layout
+
+| Folder | Contents |
+|---|---|
+| `crates/prismcodebook-core` | The data model, steps, recipe and replay, profiles, exports and reports |
+| `crates/prismcodebook-io` | CSV, Excel and SPSS readers and writers |
+| `crates/prismcodebook-api` | The command layer the window and the tests share, and project folders ([docs/API.md](docs/API.md)) |
+| `crates/prismcodebook-cli` | The `prismcodebook` command-line tool |
+| `app/ui` | The interface (React and TypeScript) |
+| `app/src-tauri` | The desktop window |
+| `tests/fixtures` | Synthetic test files, written by `tools/make_fixtures.py`. No real study data is ever committed. |
+| `docs` | [Decisions made while building](docs/DECISIONS.md) and the command reference |
+
+## Licence
+
+Apache License 2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD-PARTY.md](THIRD-PARTY.md).
