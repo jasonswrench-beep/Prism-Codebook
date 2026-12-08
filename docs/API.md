@@ -73,7 +73,7 @@ Options: `reverseInto` (`newVariables`, the default, or `inPlace`), `suffix` (de
 | `export.csv` | `path` | Writes the canonical CSV and `<name>.dictionary.json` beside it |
 | `export.dictionary` | `path`, `format` (`json`, `csv` or `html`) | Writes the dictionary |
 | `export.report` | `path`, `format` (`html` or `md`) | Writes the cleaning report |
-| `export.spss`, `export.stata`, `export.xlsx` | `path`, `confirm` | Without `confirm: true`, returns `needsConfirm` with the list of what the format loses (and the names changed to meet its rules) and writes nothing. SPSS and Stata also write `<name>.dictionary.json` beside the file |
+| `export.spss`, `export.stata`, `export.xlsx` | `path`, `confirm` | Without `confirm: true`, returns `needsConfirm` with the list of what the format loses (and the names changed to meet its rules) and writes nothing. SPSS and Stata also write `<name>.dictionary.json` beside the file, and keep scale membership, reversed items and scale ranges in the file itself (SPSS custom attributes, Stata characteristics), so they come back when it is read |
 | `export.lossCheck` | `format` (`spss`, `stata`, `xlsx` or `csv-plain`) | The list of losses only |
 | `export.all` | none | Writes CSV, dictionary (JSON, CSV, HTML), codebook (HTML, Word, PDF), report (HTML, Markdown), recipe and R script into `exports/` |
 | `export.codebook` | `path`, `format` (`html`, `docx` or `pdf`) | Writes the codebook: one entry per variable with response options and counts, missing codes, how it was made, and summary statistics. For a PDF, `warnings` names any character the PDF's font cannot show |

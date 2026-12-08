@@ -775,7 +775,12 @@ fn stata_round_trip_keeps_the_data_and_the_declared_codes() {
         assert_eq!(w["missing"]["codes"], v["missing"]["codes"], "missing codes of {}", name);
         assert_eq!(w["label"], v["label"], "label of {}", name);
         assert_eq!(w["valueLabels"], v["valueLabels"], "value labels of {}", name);
+        assert_eq!(w["scale"], v["scale"], "scale membership, reverse flag and range of {}", name);
     }
+    // Scale membership, reversed items and the 1 to 5 range came back from the file's characteristics.
+    assert!(!text.contains("scale membership"), "{}", text);
+    let t2 = s2["variables"].as_array().unwrap().iter().find(|v| v["name"] == "trust_2").unwrap();
+    assert_eq!(t2["scale"], json!({ "scales": ["trust"], "reversed": true, "min": 1.0, "max": 5.0 }), "{}", t2);
     let rid = s2["variables"].as_array().unwrap().iter().find(|v| v["name"] == "RespondentID").unwrap();
     assert_eq!(rid["type"], "text");
 
@@ -809,7 +814,7 @@ fn stata_opens_the_file_and_its_values_match() {
     let log = std::fs::read_to_string(work.join("check.log")).unwrap();
     eprintln!("{}", log);
     assert!(!log.lines().any(|l| l.starts_with("r(")), "Stata reported an error");
-    for want in ["Synthetic study", "Prefer not to answer", "prismcodebook_missing", "a=99|Prefer not to answer", "speeder"] {
+    for want in ["Synthetic study", "Prefer not to answer", "prismcodebook_missing", "a=99|Prefer not to answer", "prismcodebook_scales", "prismcodebook_reversed", "speeder"] {
         assert!(log.contains(want), "the log lacks {:?}", want);
     }
     let ours = read_csv(&work.join("ours.csv"));
