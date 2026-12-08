@@ -260,7 +260,9 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
       }
       case 'unstack': {
         if (ids.length === 0) throw new Error('Choose the variables that identify a respondent.');
-        const levels = need('levels', 'the index values to make columns for').split(/[;,]/).map((x) => toScalar(x)).filter((x) => x !== '');
+        const shown = (f.levels ?? indexLevels).trim();
+        if (!shown) throw new Error('Enter the index values to make columns for.');
+        const levels = shown.split(/[;,]/).map((x) => toScalar(x)).filter((x) => x !== '');
         return { type, ids, index: need('index', 'the index variable'), levels, values: needVars(), carry };
       }
       case 'merge': {
@@ -744,8 +746,12 @@ function PreviewPanel({ p, rows }: { p: Preview; rows: number }) {
       <h3>Preview</h3>
       <p><Inline text={p.outcome?.summary} /></p>
       <ul className="facts">
-        <li>{p.rowsAffected} rows affected</li>
-        <li>{p.changedValues} values changed</li>
+        {(p.rowsAfter === rows || p.rowsAffected > 0 || p.changedValues > 0) && (
+          <>
+            <li>{p.rowsAffected} rows affected</li>
+            <li>{p.changedValues} values changed</li>
+          </>
+        )}
         {p.rowsRemoved > 0 && <li>{p.rowsRemoved} rows leave this dataset version</li>}
         {p.rowsAfter !== rows && <li>{rows} rows become {p.rowsAfter}</li>}
         {p.newVariables.length > 0 && <li>New: {p.newVariables.join(', ')}</li>}

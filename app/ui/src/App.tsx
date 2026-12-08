@@ -141,7 +141,7 @@ export function App() {
         <div className="title">
           <strong>{state.name}</strong>
           <span className="muted small">
-            {baseName(state.source.file)}, {state.rows} of {state.sourceRows} rows, {state.variables.length} variables, recipe version {state.recipe.version}
+            {baseName(state.source.file)}, {state.rows <= state.sourceRows ? `${state.rows} of ${state.sourceRows} rows` : `${state.rows} rows (${state.sourceRows} in the file)`}, {state.variables.length} variables, recipe version {state.recipe.version}
           </span>
         </div>
         <div className="row gap">
