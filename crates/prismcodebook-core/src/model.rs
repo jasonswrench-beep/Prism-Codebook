@@ -48,11 +48,23 @@ impl Scalar {
 /// Writes a number in the canonical form: the shortest decimal that reads back as exactly the stored value, never in
 /// exponent notation, with no trailing `.0` on whole numbers, and with negative zero written as `0`.
 pub fn fmt_num(v: f64) -> String {
+    let mut s = String::new();
+    fmt_num_into(&mut s, v);
+    s
+}
+
+/// [`fmt_num`] appended to `out`, without a separate allocation.
+pub fn fmt_num_into(out: &mut String, v: f64) {
+    use std::fmt::Write;
     if v == 0.0 {
-        return "0".to_string();
+        out.push('0');
+    } else if v.fract() == 0.0 && v.abs() < 9.0e15 {
+        // Whole numbers print the same as integers, and integer formatting is much faster.
+        let _ = write!(out, "{}", v as i64);
+    } else {
+        // Rust's `Display` for f64 is the shortest round-trip representation and never uses an exponent.
+        let _ = write!(out, "{}", v);
     }
-    // Rust's `Display` for f64 is the shortest round-trip representation and never uses an exponent.
-    format!("{}", v)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

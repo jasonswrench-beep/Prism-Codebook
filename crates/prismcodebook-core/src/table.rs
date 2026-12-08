@@ -153,9 +153,15 @@ fn looks_like_id_name(name: &str) -> bool {
         || n == "caseid"
 }
 
-fn is_num(s: &str) -> bool {
+/// The number a value reads as, when it is a finite number. "inf" and "NaN" are not numbers here.
+fn num_value(s: &str) -> Option<f64> {
     let t = s.trim();
-    !t.is_empty() && t.parse::<f64>().map(|x| x.is_finite()).unwrap_or(false) && !t.eq_ignore_ascii_case("nan") && !t.to_ascii_lowercase().contains("inf")
+    let first = *t.as_bytes().first()?;
+    // Every number starts with a digit, a sign or a point; this skips words without trying to parse them.
+    if !(first.is_ascii_digit() || first == b'-' || first == b'+' || first == b'.') {
+        return None;
+    }
+    t.parse::<f64>().ok().filter(|x| x.is_finite())
 }
 
 /// A value with a leading zero that a number would lose: `0017`, but not `0` or `0.5`.
@@ -226,7 +232,21 @@ fn days_in_month(y: u32, m: u32) -> u32 {
 
 /// Infers type, level and role for each column of a raw table.
 pub fn guess_columns(raw: &RawTable) -> Vec<ColumnGuess> {
-    raw.columns.iter().map(guess_column).collect()
+    par_map(&raw.columns, guess_column)
+}
+
+/// Maps `f` over `items` on several threads, keeping the order. Columns are independent, so this is safe and
+/// gives the same result as a plain map.
+pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(16);
+    if threads <= 1 || items.len() < 2 {
+        return items.iter().map(&f).collect();
+    }
+    let chunk = items.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        let handles: Vec<_> = items.chunks(chunk).map(|part| s.spawn(|| part.iter().map(&f).collect::<Vec<R>>())).collect();
+        handles.into_iter().flat_map(|h| h.join().expect("a worker thread failed")).collect()
+    })
 }
 
 pub fn guess_column(c: &RawColumn) -> ColumnGuess {
@@ -263,7 +283,15 @@ pub fn guess_column(c: &RawColumn) -> ColumnGuess {
         },
         ColumnData::Text(v) => {
             let vals: Vec<&str> = v.iter().filter_map(|x| x.as_deref()).filter(|s| !s.trim().is_empty()).collect();
-            let all_num = !vals.is_empty() && vals.iter().all(|s| is_num(s));
+            // One pass: the numbers, if every value is one.
+            let mut nums: Vec<f64> = Vec::with_capacity(vals.len());
+            for s in &vals {
+                match num_value(s) {
+                    Some(x) => nums.push(x),
+                    None => break,
+                }
+            }
+            let all_num = !vals.is_empty() && nums.len() == vals.len();
             let zeros = vals.iter().any(|s| leading_zero(s));
             let id_name = looks_like_id_name(&c.name);
             if id_name || (all_num && zeros) {
@@ -279,8 +307,7 @@ pub fn guess_column(c: &RawColumn) -> ColumnGuess {
             if all_num {
                 let mut distinct: Vec<f64> = Vec::new();
                 let mut whole = true;
-                for s in &vals {
-                    let x: f64 = s.trim().parse().unwrap();
+                for &x in &nums {
                     if x.fract() != 0.0 {
                         whole = false;
                     }
@@ -377,13 +404,15 @@ fn convert(raw: &RawColumn, want: VarType, date_format: Option<&str>) -> (Column
             for x in v {
                 match x.as_deref().map(str::trim) {
                     None | Some("") => out.push(f64::NAN),
-                    Some(s) if is_num(s) => out.push(s.parse::<f64>().unwrap()),
-                    Some(s) => {
-                        if bad.len() < 5 && !bad.contains(&s.to_string()) {
-                            bad.push(s.to_string());
+                    Some(s) => match num_value(s) {
+                        Some(x) => out.push(x),
+                        None => {
+                            if bad.len() < 5 && !bad.contains(&s.to_string()) {
+                                bad.push(s.to_string());
+                            }
+                            out.push(f64::NAN);
                         }
-                        out.push(f64::NAN);
-                    }
+                    },
                 }
             }
             if bad.is_empty() {
@@ -476,19 +505,33 @@ pub fn build_dataset(raw: &RawTable, spec: &ImportSpec, extra_mappings: &[(Strin
         order.push((i, sv));
     }
     let mut ds = Dataset { columns: Vec::new(), rows: (1..=raw.n_rows).collect() };
-    for (i, sv) in order {
+    // Guessing and converting are per column, so they run in parallel; the rest stays in file order.
+    let guesses: Vec<Option<ColumnGuess>> = par_map(&order, |(i, sv)| if sv.is_none() { Some(guess_column(&raw.columns[*i])) } else { None });
+    let wants: Vec<(VarType, Option<String>)> = order
+        .iter()
+        .zip(&guesses)
+        .map(|((_, sv), g)| match (sv, g) {
+            (Some(s), _) => (s.var_type, s.date_format.clone()),
+            (None, Some(g)) => (g.var_type, None),
+            (None, None) => unreachable!(),
+        })
+        .collect();
+    let jobs: Vec<(usize, VarType, Option<String>)> = order.iter().zip(&wants).map(|((i, _), (w, d))| (*i, *w, d.clone())).collect();
+    let mut converted: Vec<Option<(ColumnData, VarType, Vec<String>, BTreeMap<usize, String>)>> =
+        par_map(&jobs, |(i, w, d)| Some(convert(&raw.columns[*i], *w, d.as_deref())));
+    for (k, ((i, sv), g)) in order.into_iter().zip(guesses).enumerate() {
         let rc = &raw.columns[i];
-        let (id, want, role, date_fmt, level) = match sv {
-            Some(s) => (s.id.clone(), s.var_type, s.role, s.date_format.clone(), s.level),
-            None => {
-                let g = guess_column(rc);
+        let (id, want, role, level) = match (sv, g) {
+            (Some(s), _) => (s.id.clone(), s.var_type, s.role, s.level),
+            (None, Some(g)) => {
                 let id = format!("v{}", next_id);
                 next_id += 1;
                 report.new_columns.push(rc.name.clone());
-                (id, g.var_type, g.role, None, Some(g.level))
+                (id, g.var_type, g.role, Some(g.level))
             }
+            (None, None) => unreachable!(),
         };
-        let (data, found_type, bad, reasons) = convert(rc, want, date_fmt.as_deref());
+        let (data, found_type, bad, reasons) = converted[k].take().expect("converted once");
         if found_type != want {
             report.type_changes.push(TypeChange { id: id.clone(), column: rc.name.clone(), expected: want, found: found_type, examples: bad });
         }
@@ -526,7 +569,7 @@ pub fn build_dataset(raw: &RawTable, spec: &ImportSpec, extra_mappings: &[(Strin
         if found_type == VarType::Date {
             var.history.push(VarEvent {
                 step: "import".into(),
-                text: format!("Dates read in the confirmed format {} and stored as YYYY-MM-DD.", date_fmt.as_deref().unwrap_or("YYYY-MM-DD")),
+                text: format!("Dates read in the confirmed format {} and stored as YYYY-MM-DD.", wants[k].1.as_deref().unwrap_or("YYYY-MM-DD")),
             });
         }
         if !rc.missing.is_empty() && found_type == VarType::Numeric {

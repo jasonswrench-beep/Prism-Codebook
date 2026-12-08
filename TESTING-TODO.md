@@ -19,3 +19,5 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 ## Larger files
 
 - [ ] Import and scroll a file of 100,000 rows and 500 columns; time the import, a step preview and the canonical CSV export.
+  - Timed from the command line on a synthetic 100 MB CSV of that size (release build, this PC): preview 7.4 s, creating the project 15.2 s, opening it 6.6 s. Inside the import, parsing takes 1.5 s, guessing the column types 0.65 s, building the dataset 0.25 s and writing the canonical CSV 1.0 s. `cargo run --release -p prismcodebook-io --example time_read -- <file.csv>` prints these stages for any CSV.
+  - Still to do by hand: scrolling in the window, and a step preview on a file this size.

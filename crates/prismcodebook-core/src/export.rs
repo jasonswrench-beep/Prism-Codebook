@@ -38,7 +38,7 @@ pub fn canonical_csv(ds: &Dataset) -> String {
             }
             match c.data.get(r) {
                 CellRef::Sys => {}
-                CellRef::Num(x) => out.push_str(&fmt_num(x)),
+                CellRef::Num(x) => fmt_num_into(&mut out, x),
                 CellRef::Text(t) => csv_field(t, &mut out),
             }
         }

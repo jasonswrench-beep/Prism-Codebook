@@ -159,18 +159,20 @@ pub fn read_bytes(bytes: &[u8], opts: &CsvOptions) -> Result<CsvRead, String> {
         notes.push("Recognized the multi-header survey layout: the row of question text became variable labels, and it and the row of import IDs were removed from the data.".into());
     }
     let ncols = header.len();
-    let data = &rows[data_start..];
+    let data = rows.split_off(data_start.min(rows.len()));
+    let n_data = data.len();
     let mut long_rows = 0;
     let mut short_rows = 0;
-    let mut cols: Vec<Vec<Option<String>>> = vec![Vec::with_capacity(data.len()); ncols];
+    let mut cols: Vec<Vec<Option<String>>> = vec![Vec::with_capacity(n_data); ncols];
     for r in data {
         if r.len() > ncols {
             long_rows += 1;
         } else if r.len() < ncols && !(r.len() == 1 && r[0].is_empty()) {
             short_rows += 1;
         }
-        for (k, col) in cols.iter_mut().enumerate() {
-            let v = r.get(k).cloned().unwrap_or_default();
+        let mut fields = r.into_iter();
+        for col in cols.iter_mut() {
+            let v = fields.next().unwrap_or_default();
             col.push(if v.is_empty() { None } else { Some(v) });
         }
     }
@@ -191,7 +193,7 @@ pub fn read_bytes(bytes: &[u8], opts: &CsvOptions) -> Result<CsvRead, String> {
             c
         })
         .collect();
-    Ok(CsvRead { table: RawTable { columns, n_rows: data.len(), notes }, delimiter, encoding, multi_header: multi })
+    Ok(CsvRead { table: RawTable { columns, n_rows: n_data, notes }, delimiter, encoding, multi_header: multi })
 }
 
 /// Makes names usable: blank names become `column_N`, repeats get `_2`, `_3`.
