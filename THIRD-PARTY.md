@@ -11,6 +11,7 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | Crate | Version | License |
 |---|---|---|
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
+| aho-corasick | 1.1.5 | Unlicense OR MIT |
 | atoi_simd | 0.18.1 | MIT OR Apache-2.0 |
 | block-buffer | 0.12.2 | MIT OR Apache-2.0 |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 |
@@ -44,6 +45,9 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | quick-xml | 0.42.0 | MIT |
 | quote | 1.0.47 | MIT OR Apache-2.0 |
+| regex | 1.13.2 | MIT OR Apache-2.0 |
+| regex-automata | 0.4.19 | MIT OR Apache-2.0 |
+| regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
 | rust_xlsxwriter | 0.105.0 | MIT OR Apache-2.0 |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 |
@@ -74,7 +78,6 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 
 | Crate | Version | License |
 |---|---|---|
-| aho-corasick | 1.1.5 | Unlicense OR MIT |
 | alloc-no-stdlib | 3.0.0 | BSD-3-Clause |
 | alloc-stdlib | 0.3.0 | BSD-3-Clause |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 |
@@ -167,9 +170,6 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 |
 | precomputed-hash | 0.1.1 | MIT |
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib |
-| regex | 1.13.2 | MIT OR Apache-2.0 |
-| regex-automata | 0.4.19 | MIT OR Apache-2.0 |
-| regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
 | rfd | 0.18.0 | MIT |
 | rustc-hash | 2.1.4 | Apache-2.0 OR MIT |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 |

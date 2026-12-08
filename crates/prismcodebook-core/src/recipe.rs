@@ -396,7 +396,13 @@ pub fn preview(ds: &Dataset, kind: &StepKind, next_id: &str) -> Preview {
             let new_vars: Vec<&Column> = work.columns.iter().filter(|c| ds.col(&c.var.id).is_none()).collect();
             if same_rows {
                 for nc in &new_vars {
-                    for r in 0..work.n_rows().min(6) {
+                    // For a flag, show flagged rows first: they are the ones worth checking.
+                    let is_flag = nc.var.value_labels.iter().any(|l| l.label == "Flagged");
+                    let mut rows: Vec<usize> = (0..work.n_rows()).collect();
+                    if is_flag {
+                        rows.sort_by_key(|&r| (nc.valid_num(r) != Some(1.0), r));
+                    }
+                    for r in rows.into_iter().take(6) {
                         if samples.len() >= 18 {
                             break;
                         }
@@ -483,5 +489,23 @@ pub fn describe_step(kind: &StepKind, ds: &Dataset) -> String {
         StepKind::Flag { name, rule, .. } => format!("`{}` marks rows where {}", name, display(rule, ds)),
         StepKind::ExcludeFlagged { flag } => format!("rows flagged by {} excluded", names(ds, &[flag.clone()])),
         StepKind::SplitMultiple { var, separator, prefix, options } => format!("{} split at \"{}\" into {}1 to {}{}", names(ds, &[var.clone()]), separator, prefix, prefix, options.len()),
+        StepKind::FlagSpeed { name, var, below_seconds, below_median_fraction, .. } => format!(
+            "`{}` marks rows where {} is {}",
+            name,
+            names(ds, &[var.clone()]),
+            match (below_seconds, below_median_fraction) {
+                (Some(s), _) => format!("under {} seconds", crate::model::fmt_num(*s)),
+                (_, Some(f)) => format!("under {} of the median", crate::model::fmt_num(*f)),
+                _ => "below the cutoff".into(),
+            }
+        ),
+        StepKind::FlagStraightline { name, items, min_answered, .. } => format!("`{}` marks rows with the same answer to every answered item of {}, at least {} answered", name, names(ds, items), min_answered),
+        StepKind::FlagAttention { name, var, correct, missing_fails, .. } => format!(
+            "`{}` marks rows whose answer to {} is not {}{}",
+            name,
+            names(ds, &[var.clone()]),
+            steps::join_and(&correct.iter().map(|c| c.display()).collect::<Vec<_>>()),
+            if *missing_fails { ", or is missing" } else { "" }
+        ),
     }
 }

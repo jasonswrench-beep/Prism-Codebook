@@ -31,7 +31,16 @@ Choices made in the build that the specification left open, with the reason. Any
 22. **Icon.** `assets/PrismCodebook-Icon.svg` is a placeholder in the Prism colours until Jason supplies the product icon; the window's icons in `app/src-tauri/icons` are generated from it.
 23. **Development bridge.** `prismcodebook serve` (built only with `--features dev-server`, listening on 127.0.0.1:4893) lets the screens be tried in a browser through the Vite proxy. The shipped window does not use it, and nothing else listens on a network.
 
+## Phase 2 (2026-12-08)
+
+24. **Quality flags are steps.** Fast completion, identical answers across items and failed attention checks are each a recipe step that adds a 0/1 flag variable labelled "Not flagged" and "Flagged", so they replay on the next wave and can be excluded later with "Exclude flagged rows". Impossible combinations use "Flag rows by rule" with a formula, such as `age < 18 & employed == 1`.
+25. **Fast completion** takes its cutoff either in seconds or as a fraction of the median duration. A fraction is applied to each file's own median, and the step's summary gives the median and the cutoff used, so a replay shows what changed.
+26. **Identical answers** count only valid answers: declared missing codes and blanks are not answers, and a row needs at least the chosen number of answered items to be flagged.
+27. **Attention checks** take one or more correct answers. A missing answer is not flagged unless the researcher says it counts as failing.
+28. **Possible identifiers** are searched for in every profile: email addresses, phone numbers, IP and web addresses, street addresses, postcodes, map coordinates, names in free text ("my name is", "regards", titles such as Dr.), and column names that suggest personal information (email, phone, IP address, latitude, ZIP, address, date of birth, first or last name). The list is for a person to review. The interface says it is a search for common patterns and not a check that the data are de-identified. The matching uses the `regex` crate (MIT or Apache 2.0).
+
 ## Known limits
 
 - Excel files are read; Excel is written as a dataset with Variables and Value labels sheets, but formulas and formatting in a source workbook are not kept.
 - SPSS files from a big-endian computer are read; files are always written little-endian.
+- Names in free text are found only where a sentence introduces them or a title precedes them; a name standing alone ("Thanks, Jordan" is found, "Jordan was helpful" is not) needs a person's eye.

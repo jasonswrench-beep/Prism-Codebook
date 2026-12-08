@@ -305,3 +305,48 @@ fn profile_counts_and_scale_scores_match_an_independent_computation() {
     assert_eq!(fp["duplicateRows"].as_array().unwrap().len(), 1);
 }
 
+
+#[test]
+fn quality_flags_mark_rows_and_match_an_independent_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut api = Api::new();
+    let s = call(&mut api, "project.create", json!({ "folder": dir.path().join("q"), "path": fixture("wave1.csv") }));
+    let trust = ids(&s, &TRUST);
+    call(&mut api, "step.apply", json!({ "step": { "type": "setMissing", "vars": trust, "codes": [{ "value": 99, "meaning": "Prefer not to answer" }] } }));
+    let src = read_csv(Path::new(&fixture("wave1.csv")));
+
+    // Fast completion, as a fraction of this file's median duration.
+    let mut d: Vec<f64> = column(&src, "duration_sec").iter().map(|x| x.parse().unwrap()).collect();
+    d.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let h = (d.len() - 1) as f64 * 0.5;
+    let median = d[h.floor() as usize] + (h - h.floor()) * (d[h.ceil() as usize] - d[h.floor() as usize]);
+    let fast = d.iter().filter(|x| **x < median * 0.25).count();
+    let out = call(&mut api, "step.apply", json!({ "step": { "type": "flagSpeed", "name": "fast", "var": var_id(&s, "duration_sec"), "belowMedianFraction": 0.25 } }));
+    assert_eq!(out["outcome"]["rowsAffected"], fast);
+    assert_eq!(out["state"]["rows"], 200, "a flag never removes a row");
+
+    // Identical answers across the trust items, with at least four answered.
+    let cols: Vec<Vec<String>> = TRUST.iter().map(|n| column(&src, n)).collect();
+    let straight = (0..200)
+        .filter(|&r| {
+            let a: Vec<&str> = cols.iter().map(|c| c[r].as_str()).filter(|v| !v.is_empty() && *v != "99").collect();
+            a.len() >= 4 && a.iter().all(|v| *v == a[0])
+        })
+        .count();
+    assert!(straight > 0, "the fixture plants straight-lined rows");
+    let out = call(&mut api, "step.apply", json!({ "step": { "type": "flagStraightline", "name": "straight", "items": trust, "minAnswered": 4 } }));
+    assert_eq!(out["outcome"]["rowsAffected"], straight);
+
+    // A failed attention check: the correct answer is 4.
+    let failed = column(&src, "attn_check").iter().filter(|v| v.as_str() != "4").count();
+    assert!(failed > 0);
+    let out = call(&mut api, "step.apply", json!({ "step": { "type": "flagAttention", "name": "inattentive", "var": var_id(&s, "attn_check"), "correct": [4] } }));
+    assert_eq!(out["outcome"]["rowsAffected"], failed);
+    let st = &out["state"];
+    let flag = st["variables"].as_array().unwrap().iter().find(|v| v["name"] == "inattentive").unwrap();
+    assert_eq!(flag["valueLabels"][1]["label"], "Flagged");
+
+    // Each flag can be excluded as its own recorded step.
+    let p = call(&mut api, "step.preview", json!({ "step": { "type": "excludeFlagged", "flag": var_id(st, "inattentive") } }));
+    assert_eq!(p["rowsRemoved"], failed);
+}

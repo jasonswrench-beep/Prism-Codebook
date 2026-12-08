@@ -121,6 +121,38 @@ export function ProfileView({ state }: { state: State }) {
           ))}
         </ul>
       )}
+      <h2>Possible identifiers</h2>
+      <p className="muted">
+        Values and column names that may identify a person, for you to review before the data are shared. This is a search for common patterns, not a check that the data are de-identified: finding nothing does not mean
+        nothing is there.
+      </p>
+      {p.identifiers.length === 0 ? (
+        <p>None found.</p>
+      ) : (
+        <table className="compact">
+          <caption className="sr-only">Possible identifiers</caption>
+          <thead>
+            <tr>
+              <th scope="col">Variable</th>
+              <th scope="col">What</th>
+              <th scope="col">Rows</th>
+              <th scope="col">Examples (source row)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {p.identifiers.map((f) => (
+              <tr key={f.var + f.kind}>
+                <th scope="row" className="mono">
+                  {f.name}
+                </th>
+                <td>{f.reason.charAt(0).toUpperCase() + f.reason.slice(1)}</td>
+                <td>{f.rows}</td>
+                <td>{f.examples.length ? f.examples.map((e) => `${e.text} (${e.row})`).join('; ') : <span className="muted">none shown</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </main>
   );
 }

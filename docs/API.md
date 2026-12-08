@@ -20,7 +20,7 @@ At most one project is open at a time. Commands that need one fail with code `pr
 |---|---|---|
 | `data.page` | `start`, `count` (at most 2000), optional `columns` (variable IDs) | Rows with each cell's text and kind (valid, declared missing, system missing) |
 | `variable.profile` | `id` | Counts, frequencies, summary statistics (R defaults), values outside the declared options, and a text alternative for the chart |
-| `profile.file` | none | Missing values per variable and per row, the most common missingness patterns, identical rows and repeated identifiers |
+| `profile.file` | none | Missing values per variable and per row, the most common missingness patterns, identical rows, repeated identifiers, and possible identifiers (emails, phone numbers, IP and web addresses, locations, names in free text, and columns whose names suggest them) |
 | `formula.check` | `text` | Whether a compute formula reads, with the variables it uses |
 
 ## Steps
@@ -32,7 +32,7 @@ At most one project is open at a time. Commands that need one fail with code `pr
 | `step.remove` | `id` | The new state. A step that a later step needs (a variable it creates or a value it sets) cannot be removed: the recipe is run without it first, and if a later step would stop, the removal is refused with the reason |
 | `step.note` | `id`, `note` | The new state |
 
-Step kinds: `setMissing`, `rename`, `relabel`, `setValueLabels`, `setLevel`, `setScale`, `toNumeric`, `toText`, `recode`, `reverseCode`, `scaleScore`, `compute`, `standardize`, `flag`, `excludeFlagged`, `splitMultiple`. The fields of each are in `crates/prismcodebook-core/src/steps.rs`.
+Step kinds: `setMissing`, `rename`, `relabel`, `setValueLabels`, `setLevel`, `setScale`, `toNumeric`, `toText`, `recode`, `reverseCode`, `scaleScore`, `compute`, `standardize`, `flag`, `flagSpeed`, `flagStraightline`, `flagAttention`, `excludeFlagged`, `splitMultiple`. The fields of each are in `crates/prismcodebook-core/src/steps.rs`.
 
 ## Exports
 

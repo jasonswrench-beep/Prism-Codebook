@@ -83,6 +83,8 @@ pub struct FileProfile {
     /// Groups of identical rows (all variables), by source row number.
     pub duplicate_rows: Vec<Vec<usize>>,
     pub duplicate_ids: Vec<DuplicateId>,
+    /// Possible identifiers for a person to review (see [`crate::identify`]).
+    pub identifiers: Vec<crate::identify::Finding>,
 }
 
 /// Type 7 quantile (R's default) of sorted values.
@@ -305,6 +307,7 @@ pub fn profile(ds: &Dataset) -> FileProfile {
         patterns: pats,
         duplicate_rows,
         duplicate_ids,
+        identifiers: crate::identify::find(ds),
     }
 }
 

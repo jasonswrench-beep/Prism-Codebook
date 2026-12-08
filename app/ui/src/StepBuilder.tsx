@@ -16,6 +16,9 @@ const KINDS: { type: string; label: string }[] = [
   { type: 'compute', label: 'Compute a variable' },
   { type: 'standardize', label: 'Standardize or center' },
   { type: 'flag', label: 'Flag rows by rule' },
+  { type: 'flagSpeed', label: 'Flag fast completion' },
+  { type: 'flagStraightline', label: 'Flag identical answers' },
+  { type: 'flagAttention', label: 'Flag failed attention check' },
   { type: 'excludeFlagged', label: 'Exclude flagged rows' },
   { type: 'splitMultiple', label: 'Split multiple response' },
   { type: 'setValueLabels', label: 'Set value labels' },
@@ -174,6 +177,24 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
         return { type, var: needVars()[0], method: f.method === 'center' ? 'center' : 'z', name: need('name', 'a name for the new variable') };
       case 'flag':
         return { type, name: need('name', 'a name for the flag'), label: f.label ?? '', rule: need('rule', 'a rule') };
+      case 'flagSpeed': {
+        const cut = need('cutoff', 'the cutoff');
+        const byMedian = (f.cutBy ?? 'median') === 'median';
+        const x = Number(byMedian ? cut.replace('%', '') : cut) / (byMedian && cut.includes('%') ? 100 : 1);
+        if (!Number.isFinite(x)) throw new Error('The cutoff must be a number.');
+        return { type, name: need('name', 'a name for the flag'), label: f.label ?? '', var: needVars()[0], ...(byMedian ? { belowMedianFraction: x } : { belowSeconds: x }) };
+      }
+      case 'flagStraightline':
+        return { type, name: need('name', 'a name for the flag'), label: f.label ?? '', items: needVars(), minAnswered: Number(f.minAnswered ?? vars.length) };
+      case 'flagAttention':
+        return {
+          type,
+          name: need('name', 'a name for the flag'),
+          label: f.label ?? '',
+          var: needVars()[0],
+          correct: need('correct', 'the correct answer').split(/[;,]/).map((x) => toScalar(x)).filter((x) => x !== ''),
+          missingFails: f.missingFails === 'yes',
+        };
       case 'excludeFlagged':
         return { type, flag: need('flag', 'the flag variable') };
       case 'splitMultiple':
@@ -226,8 +247,8 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
     }
   }
 
-  const single = ['recode', 'standardize', 'splitMultiple', 'rename', 'relabel', 'toNumeric', 'toText'].includes(type);
-  const pickerVars = ['reverseCode', 'scaleScore', 'standardize', 'toText'].includes(type) ? numeric : type === 'toNumeric' ? state.variables.filter((v) => v.type === 'text') : state.variables;
+  const single = ['recode', 'standardize', 'splitMultiple', 'rename', 'relabel', 'toNumeric', 'toText', 'flagSpeed', 'flagAttention'].includes(type);
+  const pickerVars = ['reverseCode', 'scaleScore', 'standardize', 'toText', 'flagSpeed', 'flagStraightline'].includes(type) ? numeric : type === 'toNumeric' ? state.variables.filter((v) => v.type === 'text') : state.variables;
   const usesVars = !['compute', 'flag', 'excludeFlagged'].includes(type);
 
   return (
@@ -359,6 +380,48 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
                 hint="Use variable names; names with spaces go in `backticks`. Functions: mean, sum, min, max, nvalid, abs, sqrt, ln, round, if, missing, value. Missing values (either kind) make the result missing; value(x) reads a declared code."
               >
                 <input className="mono" value={type === 'compute' ? (f.formula ?? '') : (f.rule ?? '')} onChange={set(type === 'compute' ? 'formula' : 'rule')} placeholder={type === 'compute' ? 'mean(trust_1, trust_2) * 2' : 'duration_sec < 120'} />
+              </Field>
+            </>
+          )}
+          {(type === 'flagSpeed' || type === 'flagStraightline' || type === 'flagAttention') && (
+            <>
+              <p className="muted small">A flag marks rows with 1 in a new variable and never removes them. Exclude them later with its own step.</p>
+              <Field label="Flag name">
+                <input value={f.name ?? ''} onChange={set('name')} placeholder={type === 'flagSpeed' ? 'fast' : type === 'flagStraightline' ? 'straightlined' : 'failed_attention'} />
+              </Field>
+              <Field label="Label">
+                <input value={f.label ?? ''} onChange={set('label')} />
+              </Field>
+            </>
+          )}
+          {type === 'flagSpeed' && (
+            <div className="row gap wrap">
+              <Field label="Cutoff by">
+                <select value={f.cutBy ?? 'median'} onChange={set('cutBy')}>
+                  <option value="median">A fraction of the median duration</option>
+                  <option value="seconds">Seconds</option>
+                </select>
+              </Field>
+              <Field label={(f.cutBy ?? 'median') === 'median' ? 'Fraction of the median' : 'Seconds'} hint={(f.cutBy ?? 'median') === 'median' ? 'Such as 0.3 or 30%. The median is taken again on each new wave.' : 'Rows faster than this are flagged.'}>
+                <input value={f.cutoff ?? ''} onChange={set('cutoff')} inputMode="decimal" size={6} placeholder={(f.cutBy ?? 'median') === 'median' ? '0.3' : '120'} />
+              </Field>
+            </div>
+          )}
+          {type === 'flagStraightline' && (
+            <Field label="Fewest answered items" hint={`Out of ${vars.length}. Rows that answered fewer are not flagged.`}>
+              <input value={f.minAnswered ?? String(vars.length || '')} onChange={set('minAnswered')} inputMode="numeric" size={4} />
+            </Field>
+          )}
+          {type === 'flagAttention' && (
+            <>
+              <Field label="Correct answers" hint="Separate several with semicolons.">
+                <input value={f.correct ?? ''} onChange={set('correct')} size={10} />
+              </Field>
+              <Field label="A missing answer">
+                <select value={f.missingFails ?? 'no'} onChange={set('missingFails')}>
+                  <option value="no">Is not flagged</option>
+                  <option value="yes">Counts as a failed check</option>
+                </select>
               </Field>
             </>
           )}

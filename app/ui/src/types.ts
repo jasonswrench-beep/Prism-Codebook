@@ -186,6 +186,16 @@ export interface FileProfile {
   patterns: { pattern: string; count: number }[];
   duplicateRows: number[][];
   duplicateIds: { variable: string; value: string; rows: number[] }[];
+  identifiers: IdFinding[];
+}
+
+export interface IdFinding {
+  var: string;
+  name: string;
+  kind: 'email' | 'phone' | 'ipAddress' | 'webAddress' | 'streetAddress' | 'postcode' | 'coordinates' | 'personName' | 'dateOfBirth' | 'columnName';
+  rows: number;
+  examples: { row: number; text: string }[];
+  reason: string;
 }
 
 export type Cell = string | null | { v: string; k: 'd' | 's'; r?: string };

@@ -174,6 +174,41 @@ pub enum StepKind {
     /// Splits a multiple-response text variable into 0/1 indicator variables, one per option.
     #[serde(rename_all = "camelCase")]
     SplitMultiple { var: String, separator: String, prefix: String, options: Vec<String> },
+    /// Quality flag: marks rows completed faster than a cutoff, given in seconds or as a fraction of the median
+    /// duration of this file. Rows with no valid duration are not flagged. Never removes a row.
+    #[serde(rename_all = "camelCase")]
+    FlagSpeed {
+        name: String,
+        #[serde(default)]
+        label: String,
+        var: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        below_seconds: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        below_median_fraction: Option<f64>,
+    },
+    /// Quality flag: marks rows that gave the same answer to every answered item, when at least `min_answered`
+    /// items were answered. Declared missing codes and blanks are not answers. Never removes a row.
+    #[serde(rename_all = "camelCase")]
+    FlagStraightline {
+        name: String,
+        #[serde(default)]
+        label: String,
+        items: Vec<String>,
+        min_answered: usize,
+    },
+    /// Quality flag: marks rows whose answer to an attention check is not one of the correct answers. A missing
+    /// answer is flagged only when `missing_fails` is set. Never removes a row.
+    #[serde(rename_all = "camelCase")]
+    FlagAttention {
+        name: String,
+        #[serde(default)]
+        label: String,
+        var: String,
+        correct: Vec<Scalar>,
+        #[serde(default)]
+        missing_fails: bool,
+    },
 }
 
 impl StepKind {
@@ -195,6 +230,9 @@ impl StepKind {
             StepKind::Flag { .. } => "Flag rows",
             StepKind::ExcludeFlagged { .. } => "Exclude flagged rows",
             StepKind::SplitMultiple { .. } => "Split multiple response",
+            StepKind::FlagSpeed { .. } => "Flag fast completion",
+            StepKind::FlagStraightline { .. } => "Flag identical answers",
+            StepKind::FlagAttention { .. } => "Flag failed attention check",
         }
     }
 
@@ -212,8 +250,10 @@ impl StepKind {
             | StepKind::ToText { var }
             | StepKind::Recode { var, .. }
             | StepKind::Standardize { var, .. }
-            | StepKind::SplitMultiple { var, .. } => vec![var.clone()],
-            StepKind::ScaleScore { items, .. } => items.clone(),
+            | StepKind::SplitMultiple { var, .. }
+            | StepKind::FlagSpeed { var, .. }
+            | StepKind::FlagAttention { var, .. } => vec![var.clone()],
+            StepKind::ScaleScore { items, .. } | StepKind::FlagStraightline { items, .. } => items.clone(),
             StepKind::Compute { formula, .. } => formula::references(formula),
             StepKind::Flag { rule, .. } => formula::references(rule),
             StepKind::ExcludeFlagged { flag } => vec![flag.clone()],
@@ -231,7 +271,13 @@ impl StepKind {
                     0
                 }
             }
-            StepKind::ScaleScore { .. } | StepKind::Compute { .. } | StepKind::Standardize { .. } | StepKind::Flag { .. } => 1,
+            StepKind::ScaleScore { .. }
+            | StepKind::Compute { .. }
+            | StepKind::Standardize { .. }
+            | StepKind::Flag { .. }
+            | StepKind::FlagSpeed { .. }
+            | StepKind::FlagStraightline { .. }
+            | StepKind::FlagAttention { .. } => 1,
             StepKind::SplitMultiple { options, .. } => options.len(),
             _ => 0,
         }
@@ -377,6 +423,27 @@ fn check_new_name(ds: &Dataset, name: &str) -> Result<(), String> {
 
 fn push_col(ds: &mut Dataset, var: Variable, data: ColumnData) {
     ds.columns.push(Column { var, data, sys_reasons: BTreeMap::new() });
+}
+
+/// A new 0/1 flag variable with the labels every flag shares, so "Exclude flagged rows" can use it.
+fn flag_var(id: &str, name: &str, label: &str, step: &str, history: String) -> Variable {
+    let mut v = Variable::new(id, name.trim(), VarType::Numeric, Origin::Derived { step: step.into() });
+    v.label = label.to_string();
+    v.level = Level::Nominal;
+    v.value_labels = vec![
+        ValueLabel { value: Scalar::Num(0.0), label: "Not flagged".into() },
+        ValueLabel { value: Scalar::Num(1.0), label: "Flagged".into() },
+    ];
+    event(&mut v, step, history);
+    v
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 {
+        ""
+    } else {
+        "s"
+    }
 }
 
 fn event(var: &mut Variable, step: &str, text: String) {
@@ -1023,6 +1090,134 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
             if unknown > 0 {
                 out.warnings.push(format!("The rule could not be decided for {} row{} because a value was missing; they are not flagged.", unknown, if unknown == 1 { "" } else { "s" }));
             }
+        }
+        StepKind::FlagSpeed { name, label, var, below_seconds, below_median_fraction } => {
+            check_new_name(ds, name)?;
+            let i = col_idx(ds, var)?;
+            let col = &ds.columns[i];
+            if col.var.var_type != VarType::Numeric {
+                return Err(format!("`{}` is not numeric, so it cannot be a duration", col.var.name));
+            }
+            let vname = col.var.name.clone();
+            let n = ds.n_rows();
+            let durations: Vec<Option<f64>> = (0..n).map(|r| col.valid_num(r)).collect();
+            let (cutoff, how) = match (below_seconds, below_median_fraction) {
+                (Some(sec), None) => {
+                    if !(sec.is_finite() && *sec > 0.0) {
+                        return Err("the cutoff in seconds must be a positive number".into());
+                    }
+                    (*sec, format!("under {} seconds", fmt_num(*sec)))
+                }
+                (None, Some(frac)) => {
+                    if !(frac.is_finite() && *frac > 0.0 && *frac < 1.0) {
+                        return Err("the fraction of the median must be between 0 and 1".into());
+                    }
+                    let mut xs: Vec<f64> = durations.iter().flatten().copied().collect();
+                    if xs.is_empty() {
+                        return Err(format!("`{}` has no valid durations, so there is no median", vname));
+                    }
+                    xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    let median = crate::profile::quantile(&xs, 0.5);
+                    let cut = median * frac;
+                    (cut, format!("under {} of the median duration (the median of this file is {}, so the cutoff is {})", fmt_num(*frac), fmt_num(median), fmt_num(cut)))
+                }
+                _ => return Err("give the cutoff either in seconds or as a fraction of the median, not both".into()),
+            };
+            let flags: Vec<f64> = durations.iter().map(|d| if matches!(d, Some(x) if *x < cutoff) { 1.0 } else { 0.0 }).collect();
+            let nflag = flags.iter().filter(|x| **x == 1.0).count();
+            let nmiss = durations.iter().filter(|d| d.is_none()).count();
+            let text = format!("1 marks rows where `{}` is {}; 0 marks the rest, including rows with no valid duration. No row was removed.", vname, how);
+            push_col(ds, flag_var(&creates[0], name, label, step, text), ColumnData::Num(flags));
+            out.rows_affected = nflag;
+            out.summary = format!("Flagged {} row{} where `{}` is {}. No row was removed.", nflag, plural(nflag), vname, how);
+            if nmiss > 0 {
+                out.warnings.push(format!("{} row{} had no valid duration and {} not flagged.", nmiss, plural(nmiss), if nmiss == 1 { "is" } else { "are" }));
+            }
+        }
+        StepKind::FlagStraightline { name, label, items, min_answered } => {
+            check_new_name(ds, name)?;
+            if items.len() < 2 {
+                return Err("choose at least two items".into());
+            }
+            if *min_answered < 2 || *min_answered > items.len() {
+                return Err(format!("the fewest answered items must be from 2 to {}", items.len()));
+            }
+            let mut cols = Vec::with_capacity(items.len());
+            for id in items {
+                let c = &ds.columns[col_idx(ds, id)?];
+                if c.var.var_type != VarType::Numeric {
+                    return Err(format!("`{}` is not numeric", c.var.name));
+                }
+                cols.push(c);
+            }
+            let n = ds.n_rows();
+            let mut flags = Vec::with_capacity(n);
+            let mut too_few = 0;
+            for r in 0..n {
+                let answers: Vec<f64> = cols.iter().filter_map(|c| c.valid_num(r)).collect();
+                if answers.len() < *min_answered {
+                    too_few += 1;
+                    flags.push(0.0);
+                } else {
+                    flags.push(if answers.iter().all(|x| *x == answers[0]) { 1.0 } else { 0.0 });
+                }
+            }
+            let nflag = flags.iter().filter(|x| **x == 1.0).count();
+            let list = list_names(ds, items);
+            let text = format!(
+                "1 marks rows that gave the same answer to every answered item of {}, with at least {} of the {} items answered; 0 marks the rest. Declared missing codes and blanks are not answers. No row was removed.",
+                list,
+                min_answered,
+                items.len()
+            );
+            push_col(ds, flag_var(&creates[0], name, label, step, text), ColumnData::Num(flags));
+            out.rows_affected = nflag;
+            out.summary = format!("Flagged {} row{} that gave the same answer to every answered item of {}. No row was removed.", nflag, plural(nflag), list);
+            if too_few > 0 {
+                out.warnings.push(format!("{} row{} answered fewer than {} items and {} not flagged.", too_few, plural(too_few), min_answered, if too_few == 1 { "is" } else { "are" }));
+            }
+        }
+        StepKind::FlagAttention { name, label, var, correct, missing_fails } => {
+            check_new_name(ds, name)?;
+            if correct.is_empty() {
+                return Err("give at least one correct answer".into());
+            }
+            let col = &ds.columns[col_idx(ds, var)?];
+            let vname = col.var.name.clone();
+            let n = ds.n_rows();
+            let mut flags = Vec::with_capacity(n);
+            let (mut wrong, mut missing) = (0, 0);
+            for r in 0..n {
+                let f = if col.kind(r) == CellKind::Valid {
+                    let cell = col.data.get(r);
+                    let ok = correct.iter().any(|c| c.matches(&cell));
+                    if !ok {
+                        wrong += 1;
+                    }
+                    !ok
+                } else {
+                    missing += 1;
+                    *missing_fails
+                };
+                flags.push(if f { 1.0 } else { 0.0 });
+            }
+            let nflag = flags.iter().filter(|x| **x == 1.0).count();
+            let answers = join_and(&correct.iter().map(|c| c.display()).collect::<Vec<_>>());
+            let miss_text = if *missing_fails { "A missing answer counts as a failed check." } else { "A missing answer is not flagged." };
+            let text = format!("1 marks rows whose answer to `{}` is not {}; 0 marks the rest. {} No row was removed.", vname, answers, miss_text);
+            push_col(ds, flag_var(&creates[0], name, label, step, text), ColumnData::Num(flags));
+            out.rows_affected = nflag;
+            out.summary = format!(
+                "Flagged {} row{} that failed the attention check `{}` (correct: {}). {} gave another answer; {} {} no answer{}. No row was removed.",
+                nflag,
+                plural(nflag),
+                vname,
+                answers,
+                wrong,
+                missing,
+                "gave",
+                if *missing_fails { ", which counts as failing" } else { ", which is not flagged" }
+            );
         }
         StepKind::ExcludeFlagged { flag } => {
             let i = col_idx(ds, flag)?;
