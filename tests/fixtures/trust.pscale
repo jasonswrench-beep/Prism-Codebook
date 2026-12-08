@@ -1,0 +1,35 @@
+{
+  "pscaleVersion": 1,
+  "id": "synthetic-trust-0001",
+  "title": "Workplace Trust Scale",
+  "shortName": "Trust",
+  "countSuffix": false,
+  "tags": ["synthetic", "test fixture"],
+  "format": "likertBoxGrid",
+  "response": {
+    "points": 5,
+    "anchorSet": "agreement",
+    "labelMode": "every",
+    "labels": ["Strongly disagree", "Disagree", "Neither agree nor disagree", "Agree", "Strongly agree"],
+    "abbreviations": ["SD", "D", "N", "A", "SA"],
+    "values": [1, 2, 3, 4, 5]
+  },
+  "instructions": { "text": "Please say how much you agree with each statement.", "origin": "house" },
+  "items": [
+    { "number": 1, "text": "My manager keeps promises." },
+    { "number": 2, "text": "My manager hides information from the team.", "reverse": { "state": "confirmed", "reason": "Negatively worded" } },
+    { "number": 3, "text": "I can rely on my manager." },
+    { "number": 4, "text": "My coworkers look out only for themselves.", "reverse": { "state": "confirmed", "reason": "Negatively worded" } },
+    { "number": 5, "text": "My coworkers help when I am stuck." }
+  ],
+  "recode": { "rule": { "kind": "reflect" } },
+  "subscales": [
+    { "name": "Manager trust", "items": { "kind": "block", "first": 1, "last": 3 } },
+    { "name": "Coworker trust", "items": { "kind": "list", "numbers": [4, 5] } }
+  ],
+  "scoring": { "subscaleMethod": "mean", "totalMethod": "mean", "totalFrom": "items", "hasTotal": true, "totalName": "", "stated": [] },
+  "scoreRange": {},
+  "licence": { "status": "localOnly", "note": "Synthetic scale written for the tests." },
+  "provenance": [],
+  "history": [{ "version": 1, "savedAt": "2026-12-08T00:00:00Z", "summary": "Written for the tests." }]
+}

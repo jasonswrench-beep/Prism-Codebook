@@ -34,6 +34,16 @@ At most one project is open at a time. Commands that need one fail with code `pr
 
 Step kinds: `setMissing`, `rename`, `relabel`, `setValueLabels`, `setLevel`, `setScale`, `toNumeric`, `toText`, `recode`, `reverseCode`, `scaleScore`, `compute`, `standardize`, `flag`, `flagSpeed`, `flagStraightline`, `flagAttention`, `excludeFlagged`, `splitMultiple`. The fields of each are in `crates/prismcodebook-core/src/steps.rs`.
 
+## Prism Survey scales
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `scale.read` | `path` (a `.pscale` file), optional `stem` | The scale's title, response points, subscales and items, with a suggested column for each item (the numeric column whose label is the item's wording, otherwise the column named with a stem and the item number, such as `trust_2`), the stems that fit every item, and the plan for the suggested columns |
+| `scale.plan` | `path`, `mapping` (`[{ item, var }]`, var as a variable ID), optional `options` | The steps that would be added, each in plain language, and notes (items without a column, reversals only suggested in Prism Survey). Nothing is changed |
+| `scale.apply` | the same as `scale.plan` | Adds every step, or none: they run on a copy first. The steps share one new recipe version, and each carries a note naming the scale and its file. Returns `{ added, notes, state }` |
+
+Options: `reverseInto` (`newVariables`, the default, or `inPlace`), `suffix` (default `_r`), `includeSuggested` (default false), `scores` (default true), `minAnswered` (the share of a score's items that must be answered, above 0 and at most 1; default 1, every item), `scoreNames` (names for the scores by subscale name, and `total`).
+
 ## Exports
 
 | Command | Arguments | Returns |

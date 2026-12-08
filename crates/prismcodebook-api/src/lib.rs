@@ -26,6 +26,9 @@
 //!   replay.accept { folder?, name? }                                        -> State
 //!   replay.cancel                                                           -> null
 //!   recipe.export { path }                                                  -> { files }
+//!   scale.read { path, stem? }                                              -> ScaleRead
+//!   scale.plan { path, mapping, options? }                                  -> Plan
+//!   scale.apply { path, mapping, options? }                                 -> { added, notes, state }
 
 pub mod project;
 
@@ -33,6 +36,7 @@ use prismcodebook_core::export::{self, Provenance};
 use prismcodebook_core::formula;
 use prismcodebook_core::model::*;
 use prismcodebook_core::profile;
+use prismcodebook_core::pscale;
 use prismcodebook_core::recipe::{self, cell_text, describe_step, Decisions, Recipe, Run};
 use prismcodebook_core::report::{self, ReplayReport};
 use prismcodebook_core::steps::{describe_missing, StepKind};
@@ -226,6 +230,13 @@ impl Api {
                 Ok(Value::Null)
             }
             "replay.state" => self.replay_state(),
+            "scale.read" => self.scale_read(&a),
+            "scale.plan" => {
+                let (scale, mapping, opts) = self.scale_args(&a)?;
+                let plan = pscale::plan(&scale, &self.l()?.ds, &mapping, &opts).map_err(|e| ApiError::new("scale", e))?;
+                Ok(serde_json::to_value(plan).unwrap())
+            }
+            "scale.apply" => self.scale_apply(&a),
             _ => Err(ApiError::new("unknown", format!("there is no command `{}`", cmd))),
         }
     }
@@ -264,6 +275,93 @@ impl Api {
         l.ds = ds;
         l.run = run;
         Ok(())
+    }
+
+    fn read_scale(&self, a: &Value) -> R<(pscale::ScaleFile, String)> {
+        let path = PathBuf::from(s_arg(a, "path")?);
+        let text = std::fs::read_to_string(&path).map_err(|e| ApiError::new("io", format!("{} could not be read: {}", path.display(), e)))?;
+        let scale = pscale::parse(&text).map_err(|e| ApiError::new("scale", e))?;
+        let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok((scale, file))
+    }
+
+    /// The scale, the item-to-variable mapping (`[{ item, var }]`) and the options of a scale command.
+    fn scale_args(&self, a: &Value) -> R<(pscale::ScaleFile, Vec<(u32, String)>, pscale::Options)> {
+        let (scale, _) = self.read_scale(a)?;
+        let mut mapping = Vec::new();
+        for m in a.get("mapping").and_then(|m| m.as_array()).cloned().unwrap_or_default() {
+            let item = m.get("item").and_then(|x| x.as_u64()).ok_or_else(|| ApiError::new("args", "each mapping entry needs an item number"))?;
+            match m.get("var").and_then(|x| x.as_str()) {
+                Some(v) if !v.is_empty() => mapping.push((item as u32, v.to_string())),
+                _ => {}
+            }
+        }
+        let opts: pscale::Options = match a.get("options") {
+            Some(o) if !o.is_null() => serde_json::from_value(o.clone()).map_err(|e| ApiError::new("args", format!("the options could not be read: {}", e)))?,
+            _ => pscale::Options::default(),
+        };
+        Ok((scale, mapping, opts))
+    }
+
+    fn scale_read(&self, a: &Value) -> R<Value> {
+        let (scale, file) = self.read_scale(a)?;
+        let ds = &self.l()?.ds;
+        let stems = pscale::stems(&scale, ds);
+        let stem = opt_s(a, "stem");
+        let matches = pscale::suggest(&scale, ds, stem.as_deref());
+        let mapping: Vec<(u32, String)> = matches.iter().filter_map(|m| m.var.clone().map(|v| (m.number, v))).collect();
+        let plan = if mapping.is_empty() { None } else { pscale::plan(&scale, ds, &mapping, &pscale::Options::default()).ok() };
+        let subscales: Vec<Value> = scale.subscales.iter().map(|s| json!({ "name": s.name, "items": s.items.resolve(scale.items.iter().map(|i| i.number).max().unwrap_or(0)) })).collect();
+        Ok(json!({
+            "file": file,
+            "title": scale.title,
+            "shortName": scale.short_name,
+            "points": scale.response.points,
+            "min": scale.response.lowest(),
+            "max": scale.response.highest(),
+            "labels": scale.response.labels,
+            "subscales": subscales,
+            "items": matches,
+            "stems": stems,
+            "plan": plan,
+        }))
+    }
+
+    /// Adds every step of the scale's plan, or none: the steps run on a copy first, and the project changes only when
+    /// they all succeed.
+    fn scale_apply(&mut self, a: &Value) -> R<Value> {
+        let (scale, mapping, opts) = self.scale_args(a)?;
+        let (_, file) = self.read_scale(a)?;
+        let l = self.loaded.as_mut().ok_or_else(no_project)?;
+        let plan = pscale::plan(&scale, &l.ds, &mapping, &opts).map_err(|e| ApiError::new("scale", e))?;
+        let mut recipe = l.project.recipe.clone();
+        let mut ds = l.ds.clone();
+        let note = format!("From the Prism Survey scale \"{}\" ({}).", scale.title, file);
+        let mut added = Vec::new();
+        let stamp = now();
+        for (k, p) in plan.steps.iter().enumerate() {
+            let kind = pscale::bind_names(&p.kind, &ds).map_err(|e| ApiError::new("scale", format!("step {} of {} ({}): {}", k + 1, plan.steps.len(), p.text, e)))?;
+            let out = recipe::add_step(&mut recipe, &mut ds, kind, Some(note.clone()), &stamp)
+                .map_err(|e| ApiError::new("scale", format!("nothing was added, because step {} of {} could not run ({}): {}", k + 1, plan.steps.len(), p.text, e)))?;
+            added.push(out.summary);
+        }
+        // One scale is one change to the recipe: its steps share one new version.
+        let base = l.project.recipe.version;
+        if recipe.version > base + 1 {
+            let first = recipe.steps[l.project.recipe.steps.len()].id.clone();
+            let last = recipe.steps.last().map(|s| s.id.clone()).unwrap_or_default();
+            recipe.history.retain(|h| h.version <= base);
+            recipe.version = base + 1;
+            recipe.history.push(recipe::VersionEntry {
+                version: base + 1,
+                date: stamp.clone(),
+                summary: format!("Added steps {} to {} from the Prism Survey scale \"{}\": {}", first, last, scale.title, plan.steps.iter().map(|p| p.text.trim_end_matches('.').to_string()).collect::<Vec<_>>().join("; ")),
+            });
+        }
+        l.project.recipe = recipe;
+        l.project.save_recipe()?;
+        self.rerun()?;
+        Ok(json!({ "added": added, "notes": plan.notes, "state": self.state()? }))
     }
 
     fn import_preview(&self, a: &Value) -> R<Value> {

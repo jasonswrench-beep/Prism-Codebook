@@ -12,6 +12,7 @@ pub mod export;
 pub mod formula;
 pub mod identify;
 pub mod profile;
+pub mod pscale;
 pub mod rcode;
 pub mod report;
 pub mod model;

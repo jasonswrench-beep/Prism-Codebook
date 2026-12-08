@@ -9,6 +9,7 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 - [ ] Check the dictionary web page and the cleaning report with a screen reader.
 - [ ] Open an SPSS file written here in SPSS: labels, missing codes and ranges, measurement levels, dates and the custom attributes.
 - [ ] Open an Excel file written here: the Data, Variables and Value labels sheets.
+- [ ] Link a real scale saved by Prism Survey (not only the synthetic `tests/fixtures/trust.pscale`), including one with a recode table, a semantic differential and items only suggested for reversal, and check the plan against the scale's published scoring.
 
 ## Needs software not on the build computer
 

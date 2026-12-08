@@ -638,3 +638,24 @@ li.res-failed {
     border-top: 1px solid var(--line);
   }
 }
+.scalelink {
+  border-top: 1px solid var(--line, #ccc);
+  margin-top: 1.5rem;
+  padding-top: 0.5rem;
+}
+.scalelink label.check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin: 0.3rem 0;
+}
+.scalelink .suffix {
+  width: 5rem;
+}
+.scalelink table select {
+  max-width: 22rem;
+}
+.scalelink .field input {
+  max-width: 8rem;
+}

@@ -465,3 +465,74 @@ fn r_export_repeats_every_step() {
         }
     }
 }
+
+#[test]
+fn a_prism_survey_scale_labels_reverses_and_scores_its_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut api = Api::new();
+    let s = call(&mut api, "project.create", json!({ "folder": dir.path().join("study"), "name": "Scale link", "path": fixture("wave1.csv") }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "setMissing", "vars": ids(&s, &TRUST), "codes": [{ "value": 99, "meaning": "Prefer not to answer" }] } }));
+    let read = call(&mut api, "scale.read", json!({ "path": fixture("trust.pscale") }));
+    assert_eq!(read["title"], "Workplace Trust Scale");
+    assert_eq!(read["stems"][0], "trust");
+    let mapping: Vec<Value> = read["items"].as_array().unwrap().iter().map(|m| json!({ "item": m["number"], "var": m["var"] })).collect();
+    assert_eq!(mapping.iter().map(|m| m["var"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ids(&s, &TRUST));
+    assert!(read["plan"]["steps"].as_array().unwrap().len() >= 6);
+
+    // A step that cannot run adds nothing: item 2 is reversed, and age lies outside the 1 to 5 scale.
+    let before = call(&mut api, "project.state", json!({}))["recipe"]["steps"].as_array().unwrap().len();
+    let mut bad = mapping.clone();
+    bad[1]["var"] = json!(var_id(&s, "age"));
+    let e = api.call("scale.apply", json!({ "path": fixture("trust.pscale"), "mapping": bad })).unwrap_err();
+    assert!(e.message.contains("nothing was added"), "{}", e.message);
+    assert_eq!(call(&mut api, "project.state", json!({}))["recipe"]["steps"].as_array().unwrap().len(), before);
+
+    let out = call(&mut api, "scale.apply", json!({ "path": fixture("trust.pscale"), "mapping": mapping, "options": { "minAnswered": 0.8 } }));
+    let state = &out["state"];
+    let steps = state["recipe"]["steps"].as_array().unwrap();
+    assert!(steps.len() > before);
+    // All the scale's steps are one new version of the recipe.
+    assert_eq!(state["recipe"]["version"], 3);
+    assert!(state["recipe"]["history"].as_array().unwrap().last().unwrap()["summary"].as_str().unwrap().contains("Prism Survey scale"));
+    assert!(steps.last().unwrap()["note"].as_str().unwrap().contains("Workplace Trust Scale"));
+    let t2 = state["variables"].as_array().unwrap().iter().find(|v| v["name"] == "trust_2").unwrap();
+    assert_eq!(t2["valueLabels"].as_array().unwrap().len(), 5);
+    for name in ["trust_2_r", "trust_4_r", "manager_trust", "coworker_trust", "trust_total"] {
+        var_id(state, name);
+    }
+
+    // The scores, against an independent computation from the source file.
+    let path = dir.path().join("scale.csv");
+    call(&mut api, "export.csv", json!({ "path": path }));
+    let rows = read_csv(&path);
+    let src = read_csv(Path::new(&fixture("wave1.csv")));
+    // (score, items, how many must be answered): 80% of 3 is 3, of 2 is 2, of 5 is 4.
+    for (score, items, need) in [("manager_trust", &TRUST[0..3], 3usize), ("coworker_trust", &TRUST[3..5], 2), ("trust_total", &TRUST[..], 4)] {
+        let got = column(&rows, score);
+        for (r, g) in got.iter().enumerate() {
+            let vals: Vec<f64> = items
+                .iter()
+                .filter_map(|it| {
+                    let v = &column(&src, it)[r];
+                    if v.is_empty() || v == "99" {
+                        return None;
+                    }
+                    let x: f64 = v.parse().unwrap();
+                    Some(if *it == "trust_2" || *it == "trust_4" { 6.0 - x } else { x })
+                })
+                .collect();
+            if vals.len() < need {
+                assert_eq!(g, "", "row {} of {}", r + 1, score);
+            } else {
+                let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+                assert!((g.parse::<f64>().unwrap() - mean).abs() < 1e-12, "row {} of {}: {} vs {}", r + 1, score, g, mean);
+            }
+        }
+    }
+    // The items keep the answers as given.
+    assert_eq!(column(&rows, "trust_2"), column(&src, "trust_2"));
+
+    // The steps replay on the next wave like any other.
+    let rs = call(&mut api, "replay.start", json!({ "path": fixture("wave2.csv") }));
+    assert!(rs["stoppedAt"].is_null(), "{}", rs);
+}
