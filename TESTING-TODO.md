@@ -12,6 +12,7 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 
 ## Needs software not on the build computer
 
+- [ ] Install R and run `cargo test -p prismcodebook-api r_export`: with `Rscript` on the path the test runs the exported R script on the synthetic survey and compares every value with the canonical CSV.
 - [ ] Compare profile statistics and scale scores with R directly (the acceptance test uses an independent computation instead). A script would read the canonical CSV and the sidecar dictionary, set the declared codes to NA, and compare mean, sd, quantile type 7 and the scale scores.
 - [ ] Read `.sav` files written by other programs beyond the reference files already tried, especially files with very long strings, multiple-response sets and `.zsav` compression. Set `PRISMCODEBOOK_EXTERNAL_SAV` to a folder of them and run `cargo test -p prismcodebook-io -- --ignored`.
 

@@ -207,6 +207,7 @@ impl Api {
                 write_text(&p, &l.project.recipe.to_json())?;
                 Ok(json!({ "files": [p.display().to_string()] }))
             }
+            "export.r" => self.export_r(Path::new(s_arg(&a, "path")?)),
             "replay.start" => self.replay_start(&a),
             "replay.decide" => {
                 let d: Decisions = serde_json::from_value(a.get("decisions").cloned().unwrap_or(json!({}))).map_err(|e| ApiError::new("args", format!("the decisions could not be read: {}", e)))?;
@@ -501,6 +502,16 @@ impl Api {
         Ok(json!({ "files": [path.display().to_string()], "losses": out.losses }))
     }
 
+    /// The recipe as an R script that reads the project's source file from the folder the script is saved in.
+    fn export_r(&self, path: &Path) -> R<Value> {
+        let l = self.l()?;
+        let src = l.project.source();
+        let file_name = src.file.rsplit('/').next().unwrap_or(&src.file).to_string();
+        let script = prismcodebook_core::rcode::r_script(&l.project.recipe, &l.raw, &file_name, &now()).map_err(|e| ApiError::new("export", e))?;
+        write_text(path, &script)?;
+        Ok(json!({ "files": [path.display().to_string()] }))
+    }
+
     fn export_all(&self) -> R<Value> {
         let l = self.l()?;
         let dir = l.project.folder.join("exports");
@@ -517,6 +528,7 @@ impl Api {
         add(self.export_dictionary(&dir.join("dictionary.html"), "html")?);
         add(self.export_report(&dir.join("cleaning-report.md"), "md")?);
         add(self.export_report(&dir.join("cleaning-report.html"), "html")?);
+        add(self.export_r(&dir.join("recipe.R"))?);
         let rp = dir.join("recipe.json");
         write_text(&rp, &l.project.recipe.to_json())?;
         files.push(rp.display().to_string());

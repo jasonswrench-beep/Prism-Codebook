@@ -43,8 +43,9 @@ Step kinds: `setMissing`, `rename`, `relabel`, `setValueLabels`, `setLevel`, `se
 | `export.report` | `path`, `format` (`html` or `md`) | Writes the cleaning report |
 | `export.spss`, `export.xlsx` | `path`, `confirm` | Without `confirm: true`, returns `needsConfirm` with the list of what the format loses and writes nothing |
 | `export.lossCheck` | `format` (`spss` or `xlsx`) | The list of losses only |
-| `export.all` | none | Writes CSV, dictionary (JSON, CSV, HTML), report (HTML, Markdown) and recipe into `exports/` |
+| `export.all` | none | Writes CSV, dictionary (JSON, CSV, HTML), report (HTML, Markdown), recipe and R script into `exports/` |
 | `recipe.export` | `path` | Writes the current recipe |
+| `export.r` | `path` | Writes the recipe as an R script that reads the source file from its own folder and writes `clean-from-r.csv` |
 
 ## Replay
 

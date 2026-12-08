@@ -350,3 +350,112 @@ fn quality_flags_mark_rows_and_match_an_independent_count() {
     let p = call(&mut api, "step.preview", json!({ "step": { "type": "excludeFlagged", "flag": var_id(st, "inattentive") } }));
     assert_eq!(p["rowsRemoved"], failed);
 }
+
+/// Checks that brackets and quotes in an R script balance, ignoring strings and comments.
+fn r_balanced(script: &str) -> Result<(), String> {
+    let mut stack: Vec<char> = Vec::new();
+    for (ln, line) in script.lines().enumerate() {
+        let mut chars = line.chars().peekable();
+        let mut quote: Option<char> = None;
+        while let Some(c) = chars.next() {
+            if let Some(qc) = quote {
+                if c == '\\' {
+                    chars.next();
+                } else if c == qc {
+                    quote = None;
+                }
+                continue;
+            }
+            match c {
+                '#' => break,
+                '"' | '\'' => quote = Some(c),
+                '(' | '[' | '{' => stack.push(c),
+                ')' | ']' | '}' => {
+                    let want = match c {
+                        ')' => '(',
+                        ']' => '[',
+                        _ => '{',
+                    };
+                    if stack.pop() != Some(want) {
+                        return Err(format!("line {}: unbalanced {}: {}", ln + 1, c, line));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if quote.is_some() {
+            return Err(format!("line {}: unclosed string: {}", ln + 1, line));
+        }
+    }
+    if stack.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("unclosed {:?}", stack))
+    }
+}
+
+#[test]
+fn r_export_repeats_every_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    // A few more step kinds, so the script covers them.
+    call(&mut api, "step.apply", json!({ "step": { "type": "compute", "name": "trust_x2", "formula": "round(trust * 2, 1) + if(missing(age), 0, 1)" } }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "recode", "var": var_id(&state, "gender"), "rules": [
+        { "from": { "match": "values", "values": [9] }, "to": { "to": "systemMissing" } },
+        { "from": { "match": "range", "lo": 1, "hi": 2 }, "to": { "to": "value", "value": 1 } } ],
+        "otherwise": "copy", "into": { "name": "gender2" } } }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "splitMultiple", "var": var_id(&state, "channels"), "separator": ";", "prefix": "ch_", "options": ["email", "phone", "text", "post"] } }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "flagStraightline", "name": "straight", "items": ids(&state, &TRUST), "minAnswered": 4 } }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "flagAttention", "name": "inattentive", "var": var_id(&state, "attn_check"), "correct": [4] } }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "rename", "var": var_id(&state, "age"), "name": "age_years" } }));
+    let path = dir.path().join("recipe.R");
+    call(&mut api, "export.r", json!({ "path": path }));
+    let r = std::fs::read_to_string(&path).unwrap();
+    r_balanced(&r).unwrap();
+    let st = call(&mut api, "project.state", json!({}));
+    for step in st["recipe"]["steps"].as_array().unwrap() {
+        assert!(r.contains(&format!("# Step {}: ", step["id"].as_str().unwrap())), "no section for step {}", step["id"]);
+    }
+    let t1 = var_id(&st, "trust_1");
+    assert!(r.contains(&format!("pc_missing[[\"{}\"]] <- list(codes = c(99))", t1)));
+    assert!(r.contains("x[ok] <- 6 - x[ok]"), "reverse coding on 1 to 5");
+    let trust_items: Vec<String> = ids(&st, &TRUST).iter().map(|i| format!("\"{}\"", i)).collect();
+    assert!(r.contains(&format!("pc_score(c({}), \"mean\", 4)", trust_items.join(", "))));
+    assert!(r.contains(&format!("pc_cmp(pc_valid(\"{}\"), 120, \"<\")", var_id(&st, "duration_sec"))));
+    assert!(r.contains("pc_round(pc_arith(pc_valid("), "{}", r);
+    assert!(r.contains("as.numeric(is.na(pc_valid("));
+    assert!(r.contains("%in% c(9)") && r.contains("x >= 1 & x <= 2"));
+    assert!(r.contains("\"post\" %in% p"));
+    assert!(r.contains(&format!("\"{}\" = \"age_years\"", var_id(&st, "age_years"))), "final names include renames");
+    assert!(!r.contains("—"));
+    // Export all writes it too.
+    let all = call(&mut api, "export.all", json!({}));
+    assert!(all["files"].as_array().unwrap().iter().any(|f| f.as_str().unwrap().ends_with("recipe.R")));
+
+    // With R installed, the script must reproduce the canonical CSV's values.
+    let rscript = std::env::var("PRISMCODEBOOK_RSCRIPT").ok().or_else(|| {
+        std::process::Command::new("Rscript").arg("--version").output().ok().filter(|o| o.status.success()).map(|_| "Rscript".to_string())
+    });
+    let Some(rscript) = rscript else {
+        eprintln!("Rscript not found; the generated script was checked for structure only");
+        return;
+    };
+    let work = dir.path().join("rrun");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::copy(fixture("wave1.csv"), work.join("wave1.csv")).unwrap();
+    std::fs::copy(&path, work.join("recipe.R")).unwrap();
+    let out = std::process::Command::new(rscript).arg("recipe.R").current_dir(&work).output().unwrap();
+    assert!(out.status.success(), "R failed: {}", String::from_utf8_lossy(&out.stderr));
+    let ours_path = dir.path().join("ours.csv");
+    call(&mut api, "export.csv", json!({ "path": ours_path }));
+    let ours = read_csv(&ours_path);
+    let theirs = read_csv(&work.join("clean-from-r.csv"));
+    assert_eq!(ours[0], theirs[0], "same columns");
+    assert_eq!(ours.len(), theirs.len(), "same rows");
+    for (a, b) in ours.iter().zip(theirs.iter()).skip(1) {
+        for (k, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+            let same = x == y || matches!((x.parse::<f64>(), y.parse::<f64>()), (Ok(p), Ok(q)) if (p - q).abs() <= 1e-9 * p.abs().max(1.0));
+            assert!(same, "{} differs: {} in Prism Codebook, {} in R", ours[0][k], x, y);
+        }
+    }
+}
