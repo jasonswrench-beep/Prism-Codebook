@@ -1156,17 +1156,11 @@ fn plan(ds: &Dataset, data_label: &str, timestamp: &str) -> (Plan, Vec<String>, 
     for (d, vs) in conversions {
         let names: Vec<String> = vs.iter().map(|n| format!("`{}`", n)).collect();
         let many = d.matches(" as .").count() > 1;
-        losses.push(format!(
-            "{}: Stata has no declared missing codes, so the code{} {} will be written as extended missing value{}, labelled with {} meaning. Stata treats {} as missing; Prism Codebook reads {} back as the code{}.",
-            names.join(", "),
-            if many { "s" } else { "" },
-            d,
-            if many { "s" } else { "" },
-            if many { "their" } else { "its" },
-            if many { "them" } else { "it" },
-            if many { "them" } else { "it" },
-            if many { "s" } else { "" },
-        ));
+        losses.push(if many {
+            format!("{}: Stata has no declared missing codes, so the codes are written as extended missing values labelled with their meanings: {}. Stata treats them as missing; Prism Codebook reads them back as the codes.", names.join(", "), d)
+        } else {
+            format!("{}: Stata has no declared missing codes, so the code is written as an extended missing value labelled with its meaning: {}. Stata treats it as missing; Prism Codebook reads it back as the code.", names.join(", "), d)
+        });
     }
     if lost_reasons > 0 {
         losses.push(format!("{} reason code{} for system-missing values will not be kept; Stata keeps only the extended missing values .a to .z.", lost_reasons, if lost_reasons == 1 { "" } else { "s" }));

@@ -3,7 +3,7 @@
 
 use prismcodebook_core::export::{dictionary, DictEntry, Provenance};
 use prismcodebook_core::model::*;
-use prismcodebook_core::steps::describe_missing;
+use prismcodebook_core::template::missing_cell;
 use rust_xlsxwriter::{Format, Workbook, XlsxError};
 
 fn xerr(e: XlsxError) -> String {
@@ -142,7 +142,7 @@ fn row_for(v: &DictEntry) -> Vec<String> {
         v.var_type.word().into(),
         v.level.word().into(),
         if v.role == Role::Identifier { "identifier".into() } else { String::new() },
-        describe_missing(&v.missing),
+        missing_cell(&MissingDecl { blank: BlankRule::SystemMissing, ..v.missing.clone() }),
         if v.missing.blank == BlankRule::Valid { "valid answer".into() } else { "system missing".into() },
         v.scale.scales.join("; "),
         if v.scale.reversed { "yes".into() } else { String::new() },

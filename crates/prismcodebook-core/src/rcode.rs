@@ -593,7 +593,10 @@ pub fn r_script(recipe: &Recipe, raw: &RawTable, source_file: &str, created: &st
     let all: Vec<String> = ds.columns.iter().map(|c| format!("{} = {}", q(&c.var.id), q(&c.var.name))).collect();
     o.push(format!("pc_name <- c({})", all.join(", ")));
     o.push("names(d) <- unname(pc_name[names(d)])".into());
-    o.push("write.csv(d, file.path(dirname(src), \"clean-from-r.csv\"), row.names = FALSE, na = \"\", fileEncoding = \"UTF-8\")".into());
+    // A binary connection, so a line break inside a text value is written as it is on Windows too.
+    o.push("con <- file(file.path(dirname(src), \"clean-from-r.csv\"), open = \"wb\", encoding = \"UTF-8\")".into());
+    o.push("write.csv(d, con, row.names = FALSE, na = \"\")".into());
+    o.push("close(con)".into());
     let mut s = o.join("\n");
     s.push('\n');
     Ok(s)

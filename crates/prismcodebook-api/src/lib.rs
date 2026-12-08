@@ -52,6 +52,7 @@
 
 pub mod fonts;
 pub mod project;
+pub mod round_trip;
 
 use prismcodebook_core::export::{self, Provenance};
 use prismcodebook_core::formula;
@@ -243,6 +244,7 @@ impl Api {
             "export.report" => self.export_report(Path::new(s_arg(&a, "path")?), opt_s(&a, "format").as_deref().unwrap_or("html")),
             "export.spss" => self.export_spss(Path::new(s_arg(&a, "path")?), a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false)),
             "export.stata" => self.export_stata(Path::new(s_arg(&a, "path")?), a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false)),
+            "export.rds" => self.export_rds(Path::new(s_arg(&a, "path")?), a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false)),
             "export.xlsx" => self.export_xlsx(Path::new(s_arg(&a, "path")?), a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false)),
             "export.lossCheck" => {
                 let l = self.l()?;
@@ -1098,6 +1100,18 @@ impl Api {
         }
         write_bytes(path, &out.bytes)?;
         Ok(json!({ "files": [path.display().to_string()], "losses": out.losses }))
+    }
+
+    /// The clean dataset as an R data file (`.rds`), with labels and declared codes as R's haven package expects them.
+    fn export_rds(&self, path: &Path, confirm: bool) -> R<Value> {
+        let out = io::rds::write(&self.l()?.ds);
+        if !out.losses.is_empty() && !confirm {
+            return Ok(json!({ "needsConfirm": true, "losses": out.losses }));
+        }
+        write_bytes(path, &out.bytes)?;
+        let side = sidecar(path);
+        write_text(&side, &export::dictionary_json(&export::dictionary(&self.l()?.ds, &self.provenance()?)))?;
+        Ok(json!({ "files": [path.display().to_string(), side.display().to_string()], "losses": out.losses }))
     }
 
     /// The recipe as an R script that reads the project's source file from the folder the script is saved in.

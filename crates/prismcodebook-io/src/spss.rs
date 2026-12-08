@@ -701,6 +701,7 @@ pub fn write(ds: &Dataset, file_label: &str, created: (&str, &str)) -> SpssWrite
     let mut shorts: Vec<String> = Vec::new();
     let mut outs: Vec<OutVar> = Vec::new();
     let mut text_sys = 0usize;
+    let mut trailing = 0usize;
     let mut reasons = 0usize;
     for (ci, c) in ds.columns.iter().enumerate() {
         let mut name = spss_name(&c.var.name);
@@ -723,7 +724,12 @@ pub fn write(ds: &Dataset, file_label: &str, created: (&str, &str)) -> SpssWrite
                 let mut w = 1usize;
                 for v in vs {
                     match v {
-                        Some(s) => w = w.max(s.len()),
+                        Some(s) => {
+                            w = w.max(s.len());
+                            if s.ends_with(' ') {
+                                trailing += 1;
+                            }
+                        }
                         None => text_sys += 1,
                     }
                 }
@@ -744,6 +750,9 @@ pub fn write(ds: &Dataset, file_label: &str, created: (&str, &str)) -> SpssWrite
     }
     if text_sys > 0 {
         losses.push(format!("{} system-missing text value{} will be written as blank text: SPSS text has no system missing, so they will read back as blank answers.", text_sys, if text_sys == 1 { "" } else { "s" }));
+    }
+    if trailing > 0 {
+        losses.push(format!("{} text value{} end{} in spaces: SPSS pads text with spaces, so programs that read the file drop them.", trailing, if trailing == 1 { "" } else { "s" }, if trailing == 1 { "s" } else { "" }));
     }
     if reasons > 0 {
         losses.push(format!("{} reason code{} for system-missing values will not be kept.", reasons, if reasons == 1 { "" } else { "s" }));

@@ -11,6 +11,9 @@ Files:
     wave2_scale7.csv        wave 2 with trust_2 asked on a 1 to 7 scale.
     wave2_renamed.csv       wave 2 with trust_4 renamed to trust4.
     multiheader.csv         a small file in the multi-header survey layout (names, question text, import IDs).
+    roundtrip.csv           40 rows of awkward values for the round trips through every export format: IDs with
+                            leading zeros, ISO dates, a declared missing range, 99 codes, text in several scripts with
+                            quotes, commas and line breaks, and numbers that need every digit.
 """
 
 import os
@@ -78,6 +81,28 @@ def write(name, header, data):
             f.write(",".join(field(r[h]) for h in header) + "\n")
 
 
+def roundtrip():
+    rng = random.Random(2026)
+    notes = ["", "café au lait", "naïve – résumé", "日本語のメモ", "Привет", 'He said "yes", then left', "line one\nline two", "a, b; c", "  padded  "]
+    nums = ["0.1", "-2.5", "123456789.125", "0.000001", "1e-10", "-0", "3", "7.25"]
+    out = []
+    for i in range(40):
+        y, m, d = 2025 + i % 2, 1 + i % 12, 1 + (i * 7) % 28
+        q = lambda: rng.choice(["1", "2", "3", "4", "5", "5", "4", "99", ""])
+        out.append({
+            "id": "%04d" % (i * 3 + 7),
+            "visit": "" if i % 13 == 5 else "%04d-%02d-%02d" % (y, m, d),
+            "age": "" if i % 11 == 3 else str(rng.randint(18, 80)),
+            "income": rng.choice(["", "999", "950", str(rng.randint(20, 200) * 1000)]),
+            "q1": q(), "q2": q(), "q3": q(),
+            "city": rng.choice(["Ottawa", "Montréal", "Québec", "n/a", ""]),
+            "note": notes[i % len(notes)],
+            "exact": nums[i % len(nums)],
+            "channels": ";".join(sorted(rng.sample(CHANNELS, rng.randint(0, 3)))),
+        })
+    return out
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     w1 = rows(1, 200, 1)
@@ -96,6 +121,7 @@ def main():
         f.write(",".join(renamed) + "\n")
         for r in w2:
             f.write(",".join(field(r[h]) for h in HEADER) + "\n")
+    write("roundtrip.csv", ["id", "visit", "age", "income", "q1", "q2", "q3", "city", "note", "exact", "channels"], roundtrip())
     mh = [
         ["ResponseId", "Q1", "Q2_1", "Q2_2", "Q3"],
         ["Response ID", "How satisfied are you with your team?", "Trust - My manager", "Trust - My coworkers", "Age, in years"],
@@ -111,3 +137,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

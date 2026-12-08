@@ -340,6 +340,7 @@ const EXPORT_GROUPS: { title: string; hint: string; items: ExportItem[] }[] = [
       { key: 'xlsx', label: 'Excel (.xlsx)', cmd: 'export.xlsx', file: (s) => `${s}.xlsx` },
       { key: 'sav', label: 'SPSS (.sav)', cmd: 'export.spss', file: (s) => `${s}.sav` },
       { key: 'dta', label: 'Stata (.dta)', cmd: 'export.stata', file: (s) => `${s}.dta` },
+      { key: 'rds', label: 'R data (.rds)', cmd: 'export.rds', file: (s) => `${s}.rds` },
     ],
   },
   {

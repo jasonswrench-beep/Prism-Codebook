@@ -174,7 +174,7 @@ pub fn parse_missing(cell: &str) -> Result<MissingDecl, String> {
     Ok(d)
 }
 
-fn parse_level(cell: &str) -> Result<Level, String> {
+pub fn parse_level(cell: &str) -> Result<Level, String> {
     match cell.trim().to_lowercase().as_str() {
         "nominal" => Ok(Level::Nominal),
         "ordinal" => Ok(Level::Ordinal),
@@ -283,7 +283,8 @@ fn value_labels_cell(ls: &[ValueLabel]) -> String {
     ls.iter().map(|l| format!("{} = {}", escape(&l.value.display()), escape(&l.label))).collect::<Vec<_>>().join("; ")
 }
 
-fn missing_cell(m: &MissingDecl) -> String {
+/// Missing declarations written as `99 = Prefer not to answer; 900 to 999`, the form [`parse_missing`] reads.
+pub fn missing_cell(m: &MissingDecl) -> String {
     let mut parts: Vec<String> = m
         .codes
         .iter()

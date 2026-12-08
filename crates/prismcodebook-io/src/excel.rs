@@ -3,7 +3,8 @@
 
 use crate::csv::unique_names;
 use calamine::{open_workbook_auto, Data, Reader};
-use prismcodebook_core::model::{fmt_num, ColumnData};
+use prismcodebook_core::model::{fmt_num, BlankRule, ColumnData, Scalar, ValueLabel};
+use prismcodebook_core::template::{parse_level, parse_missing};
 use prismcodebook_core::table::{RawColumn, RawTable};
 use std::path::Path;
 
@@ -117,8 +118,80 @@ pub fn read(path: &Path, sheet: Option<&str>, header_row: usize) -> Result<(RawT
         col.name = nm.clone();
         columns.push(col);
     }
+    // A workbook Prism Codebook wrote keeps the documentation in its Variables and Value labels sheets: read it back.
+    if wb.sheet_names().first() == Some(&name) && apply_dictionary_sheets(&mut wb, &mut columns) {
+        notes.push("Labels, levels, missing values and scales were read from the Variables and Value labels sheets.".into());
+    }
     if errors > 0 {
         notes.push(format!("{} cell{} held a formula error and {} read as blank.", errors, if errors == 1 { "" } else { "s" }, if errors == 1 { "is" } else { "are" }));
     }
     Ok((RawTable { columns, n_rows: n, notes, ..Default::default() }, name))
+}
+
+fn cell_text(c: &Data) -> String {
+    match c {
+        Data::String(s) => s.clone(),
+        Data::Empty => String::new(),
+        Data::Float(f) => fmt_num(*f),
+        Data::Int(i) => i.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Applies the Variables and Value labels sheets of a workbook written by Prism Codebook to the data columns, by
+/// variable name. Returns false, changing nothing, when the workbook has no such sheets or they do not read.
+fn apply_dictionary_sheets<R: Reader<std::io::BufReader<std::fs::File>>>(wb: &mut R, columns: &mut [RawColumn]) -> bool {
+    let Ok(vars) = wb.worksheet_range("Variables") else { return false };
+    let rows: Vec<Vec<String>> = vars.rows().map(|r| r.iter().map(cell_text).collect()).collect();
+    let Some(head) = rows.first() else { return false };
+    let at = |h: &str| head.iter().position(|x| x == h);
+    let (Some(name), Some(label), Some(level), Some(missing), Some(blank)) = (at("Name"), at("Label"), at("Level"), at("Missing values"), at("Blank cells")) else { return false };
+    if at("ID").is_none() || at("Original name").is_none() {
+        return false;
+    }
+    let (scales, reversed, min, max) = (at("Scales"), at("Reverse coded"), at("Scale min"), at("Scale max"));
+    // Read everything first, so a sheet that does not read changes nothing.
+    let mut found = Vec::new();
+    for r in &rows[1..] {
+        let get = |k: usize| r.get(k).cloned().unwrap_or_default();
+        let Some(ci) = columns.iter().position(|c| c.name == get(name)) else { continue };
+        let Ok(mut m) = parse_missing(&get(missing)) else { return false };
+        if get(blank) == "valid answer" {
+            m.blank = BlankRule::Valid;
+        }
+        let lv = if get(level).is_empty() { None } else { match parse_level(&get(level)) { Ok(l) => Some(l), Err(_) => return false } };
+        found.push((ci, get(label), lv, m, r.clone()));
+    }
+    for (ci, label, lv, m, r) in found {
+        let get = |k: Option<usize>| k.and_then(|k| r.get(k).cloned()).unwrap_or_default();
+        let c = &mut columns[ci];
+        c.label = label;
+        c.level = lv.or(c.level);
+        let numeric = matches!(c.data, ColumnData::Num(_));
+        c.missing = m;
+        for code in &mut c.missing.codes {
+            if !numeric {
+                code.value = Scalar::Text(code.value.display());
+            }
+        }
+        c.scale.scales = get(scales).split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        c.scale.reversed = get(reversed) == "yes";
+        c.scale.min = get(min).parse().ok();
+        c.scale.max = get(max).parse().ok();
+    }
+    if let Ok(vl) = wb.worksheet_range("Value labels") {
+        for r in vl.rows().skip(1) {
+            let (Some(var), Some(value), Some(label)) = (r.first(), r.get(1), r.get(2)) else { continue };
+            let Some(c) = columns.iter_mut().find(|c| c.name == cell_text(var)) else { continue };
+            let value = match (value, &c.data) {
+                (Data::Float(f), ColumnData::Num(_)) => Scalar::Num(*f),
+                (Data::Int(i), ColumnData::Num(_)) => Scalar::Num(*i as f64),
+                (v, _) => Scalar::Text(cell_text(v)),
+            };
+            if !c.value_labels.iter().any(|l| l.value == value) {
+                c.value_labels.push(ValueLabel { value, label: cell_text(label) });
+            }
+        }
+    }
+    true
 }

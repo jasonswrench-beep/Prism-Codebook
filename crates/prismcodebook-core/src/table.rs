@@ -287,7 +287,7 @@ pub fn guess_column(c: &RawColumn) -> ColumnGuess {
         ColumnData::Text(_) if c.date => ColumnGuess {
             name: c.name.clone(),
             var_type: VarType::Date,
-            level: Level::Scale,
+            level: c.level.unwrap_or(Level::Scale),
             role: Role::Normal,
             date_format_hint: Some("YYYY-MM-DD".into()),
             why: "The file declares these values dates.".into(),
