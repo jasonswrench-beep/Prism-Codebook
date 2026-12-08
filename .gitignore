@@ -1,0 +1,11 @@
+/target
+/app/src-tauri/target
+/app/src-tauri/gen
+/app/ui/node_modules
+/app/ui/dist
+# Real study data is never committed (spec principle). Test data is synthetic and lives in tests/fixtures.
+/local-check/
+*.sav
+*.xlsx
+!tests/fixtures/**/*.sav
+!tests/fixtures/**/*.xlsx
