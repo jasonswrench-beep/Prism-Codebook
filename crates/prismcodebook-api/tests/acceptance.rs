@@ -1114,3 +1114,88 @@ fn every_wave_keeps_the_recipe_version_that_cleaned_it_and_the_waves_combine() {
     assert_eq!(w["waves"][0]["label"], "Spring 2026");
     assert_eq!(w["waves"][0]["current"], true);
 }
+
+/// The specification's acceptance test, against R itself: an R script written by hand (not the exported one) reads
+/// the source, applies the scenario's rules in base R, and computes counts, summaries, frequencies and the scale
+/// scores; every number must equal the profile and the exported scores.
+#[test]
+fn profile_counts_and_scale_scores_match_r() {
+    let Some(rscript) = rscript() else {
+        eprintln!("Rscript not found (set PRISMCODEBOOK_RSCRIPT); the comparison with R was not run");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    let script = r#"
+d <- read.csv("wave1.csv", colClasses = "character", na.strings = character(0))
+items <- c("trust_1","trust_2","trust_3","trust_4","trust_5","sat_1","sat_2","sat_3","sat_4")
+num <- function(x) { x[x == ""] <- NA; as.numeric(x) }
+rows <- list()
+add <- function(v, stat, value) rows[[length(rows) + 1]] <<- data.frame(variable = v, stat = stat, value = format(value, digits = 17))
+vals <- list()
+for (v in c("duration_sec", "age", "gender", "attn_check", items)) {
+  x <- num(d[[v]])
+  sys <- is.na(x)
+  decl <- if (v %in% items) !sys & x == 99 else rep(FALSE, length(x))
+  valid <- x[!sys & !decl]
+  if (v %in% c("trust_2", "trust_4", "sat_3")) valid <- 6 - valid
+  vals[[v]] <- ifelse(sys | decl, NA, if (v %in% c("trust_2", "trust_4", "sat_3")) 6 - x else x)
+  add(v, "valid", length(valid)); add(v, "declaredMissing", sum(decl)); add(v, "systemMissing", sum(sys))
+  add(v, "mean", mean(valid)); add(v, "sd", sd(valid)); add(v, "min", min(valid)); add(v, "max", max(valid))
+  q <- quantile(valid, c(0.25, 0.5, 0.75), type = 7, names = FALSE)
+  add(v, "q1", q[1]); add(v, "median", q[2]); add(v, "q3", q[3])
+  if (v %in% c("gender", items)) { t <- table(valid); for (k in names(t)) add(v, paste0("freq:", as.numeric(k)), t[[k]]) }
+}
+score <- function(its, need) { m <- do.call(cbind, vals[its]); n <- rowSums(!is.na(m)); s <- rowMeans(m, na.rm = TRUE); s[n < need] <- NA; s }
+sc <- data.frame(trust = score(items[1:5], 4), satisfaction = score(items[6:9], 3))
+for (v in names(sc)) {
+  x <- sc[[v]]; valid <- x[!is.na(x)]
+  add(v, "valid", length(valid)); add(v, "systemMissing", sum(is.na(x))); add(v, "mean", mean(valid)); add(v, "sd", sd(valid))
+  q <- quantile(valid, c(0, 0.25, 0.5, 0.75, 1), type = 7, names = FALSE)
+  add(v, "min", q[1]); add(v, "q1", q[2]); add(v, "median", q[3]); add(v, "q3", q[4]); add(v, "max", q[5])
+}
+write.csv(do.call(rbind, rows), "stats-from-r.csv", row.names = FALSE)
+write.csv(sc, "scores-from-r.csv", row.names = FALSE, na = "")
+"#;
+    let work = dir.path().join("rstats");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::copy(fixture("wave1.csv"), work.join("wave1.csv")).unwrap();
+    std::fs::write(work.join("stats.R"), script).unwrap();
+    let out = std::process::Command::new(&rscript).arg("stats.R").current_dir(&work).output().unwrap();
+    assert!(out.status.success(), "R failed: {}", String::from_utf8_lossy(&out.stderr));
+
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * a.abs().max(1.0);
+    let stats = read_csv(&work.join("stats-from-r.csv"));
+    let fp = call(&mut api, "profile.file", json!({}));
+    let mut checked = 0;
+    for row in &stats[1..] {
+        let (v, stat, value) = (&row[0], &row[1], row[2].trim().parse::<f64>().unwrap());
+        let p = fp["variables"].as_array().unwrap().iter().find(|p| p["id"] == var_id(&state, v)).unwrap_or_else(|| panic!("no profile for {}", v));
+        let ours = if let Some(k) = stat.strip_prefix("freq:") {
+            p["freqs"].as_array().unwrap().iter().find(|f| f["kind"] == "valid" && f["value"].as_str().unwrap().parse::<f64>().ok() == k.parse::<f64>().ok()).map(|f| f["count"].as_f64().unwrap()).unwrap_or(0.0)
+        } else if ["valid", "declaredMissing", "systemMissing"].contains(&stat.as_str()) {
+            p[stat.as_str()].as_f64().unwrap()
+        } else {
+            p["summary"][stat.as_str()].as_f64().unwrap_or_else(|| panic!("{} has no {}: {}", v, stat, p["summary"]))
+        };
+        assert!(close(ours, value), "{} {}: {} in Prism Codebook, {} in R", v, stat, ours, value);
+        checked += 1;
+    }
+    assert!(checked > 150, "only {} numbers compared", checked);
+    eprintln!("{} profile numbers equal R's", checked);
+
+    // Each row's scores, including rows with too few answered items.
+    let ours_path = dir.path().join("ours.csv");
+    call(&mut api, "export.csv", json!({ "path": ours_path }));
+    let ours = read_csv(&ours_path);
+    let theirs = read_csv(&work.join("scores-from-r.csv"));
+    for name in ["trust", "satisfaction"] {
+        let (a, b) = (column(&ours, name), column(&theirs, name));
+        assert_eq!(a.len(), b.len());
+        assert!(b.iter().any(|x| x.is_empty()), "some rows of {} have too few items", name);
+        for (r, (x, y)) in a.iter().zip(&b).enumerate() {
+            let same = x == y || matches!((x.parse::<f64>(), y.parse::<f64>()), (Ok(p), Ok(q)) if close(p, q));
+            assert!(same, "row {} of {}: {} in Prism Codebook, {} in R", r + 1, name, x, y);
+        }
+    }
+}
