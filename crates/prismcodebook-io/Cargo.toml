@@ -1,5 +1,6 @@
 [package]
 name = "prismcodebook-io"
+description = "Prism Codebook file formats: CSV, Excel and SPSS readers, and SPSS and Excel writers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,3 +10,12 @@ publish = false
 
 [dependencies]
 prismcodebook-core = { path = "../prismcodebook-core" }
+encoding_rs.workspace = true
+calamine.workspace = true
+rust_xlsxwriter.workspace = true
+miniz_oxide = "0.8"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

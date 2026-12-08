@@ -18,6 +18,8 @@ pub struct RawColumn {
     pub decimals: Option<u8>,
     /// Items, scales and reverse flags a Prism Survey export carries.
     pub scale: ScaleInfo,
+    /// The file itself declares these values dates (SPSS date formats, spreadsheet date cells), already ISO text.
+    pub date: bool,
 }
 
 impl RawColumn {
@@ -31,6 +33,7 @@ impl RawColumn {
             level: None,
             decimals: None,
             scale: ScaleInfo::default(),
+            date: false,
         }
     }
 }
@@ -250,6 +253,14 @@ pub fn guess_column(c: &RawColumn) -> ColumnGuess {
                 why: if role == Role::Identifier { "The name says it identifies respondents, so it is kept as text.".into() } else { "Every value is a number.".into() },
             }
         }
+        ColumnData::Text(_) if c.date => ColumnGuess {
+            name: c.name.clone(),
+            var_type: VarType::Date,
+            level: Level::Scale,
+            role: Role::Normal,
+            date_format_hint: Some("YYYY-MM-DD".into()),
+            why: "The file declares these values dates.".into(),
+        },
         ColumnData::Text(v) => {
             let vals: Vec<&str> = v.iter().filter_map(|x| x.as_deref()).filter(|s| !s.trim().is_empty()).collect();
             let all_num = !vals.is_empty() && vals.iter().all(|s| is_num(s));
@@ -316,7 +327,7 @@ pub fn spec_from_guesses(format: SourceFormat, guesses: &[ColumnGuess]) -> Impor
                 aliases: Vec::new(),
                 var_type: g.var_type,
                 role: g.role,
-                date_format: None,
+                date_format: if g.var_type == VarType::Date { g.date_format_hint.clone() } else { None },
                 level: Some(g.level),
             })
             .collect(),
