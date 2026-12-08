@@ -9,6 +9,9 @@
 //! with its meaning, and the characteristic `prismcodebook_missing` records the number each letter stands for, so
 //! the reader puts 99 back. Extended missing values in other files are read as system missing, and the letter (with
 //! its label) is kept as the reason.
+//!
+//! Scale membership, reversed items and scale ranges travel in the characteristics `prismcodebook_scales`,
+//! `prismcodebook_reversed`, `prismcodebook_min` and `prismcodebook_max`, as they do in SPSS variable attributes.
 
 use crate::spss::{civil_from_days, days_from_civil};
 use prismcodebook_core::model::*;
@@ -28,6 +31,12 @@ const LABEL_MIN: f64 = -2_147_483_647.0;
 /// Characteristic names Prism Codebook writes.
 const CHAR_MISSING: &str = "prismcodebook_missing";
 const CHAR_ID: &str = "prismcodebook_id";
+const CHAR_SCALES: &str = "prismcodebook_scales";
+const CHAR_REVERSED: &str = "prismcodebook_reversed";
+const CHAR_MIN: &str = "prismcodebook_min";
+const CHAR_MAX: &str = "prismcodebook_max";
+/// The longest contents Stata allows in a characteristic, in bytes.
+const CHAR_LIMIT: usize = 67_784;
 
 /// Days from 1 January 1970 to 1 January 1960, Stata's day zero.
 fn epoch() -> i64 {
@@ -634,7 +643,44 @@ fn parse_missing_char(s: &str) -> Vec<(u8, f64, Option<String>)> {
 }
 
 fn escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace(';', "\\;")
+    escape_sep(s, ';')
+}
+
+/// Escapes `\` and the separator `sep` with `\`.
+fn escape_sep(s: &str, sep: char) -> String {
+    s.replace('\\', "\\\\").replace(sep, &format!("\\{}", sep))
+}
+
+/// Splits on `sep` where it is not escaped, and unescapes each part.
+fn split_escaped(s: &str, sep: char) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut esc = false;
+    for c in s.chars() {
+        if esc {
+            cur.push(c);
+            esc = false;
+        } else if c == '\\' {
+            esc = true;
+        } else if c == sep {
+            out.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(c);
+        }
+    }
+    out.push(cur);
+    out
+}
+
+/// Scale membership, the reverse flag and the scale range from a variable's characteristics.
+fn scale_from_chars(chars: &[(String, String, String)], var: &str) -> ScaleInfo {
+    let get = |n: &str| chars.iter().find(|(v, name, _)| v == var && name == n).map(|(_, _, c)| c.as_str());
+    ScaleInfo {
+        scales: get(CHAR_SCALES).map(|s| split_escaped(s, '|').into_iter().filter(|x| !x.is_empty()).collect()).unwrap_or_default(),
+        reversed: get(CHAR_REVERSED).map(str::trim) == Some("1"),
+        min: get(CHAR_MIN).and_then(|s| s.trim().parse().ok()),
+        max: get(CHAR_MAX).and_then(|s| s.trim().parse().ok()),
+    }
 }
 
 fn unescape(s: &str) -> String {
@@ -771,6 +817,7 @@ pub fn read_bytes(b: &[u8]) -> Result<RawTable, String> {
                 }
             }
         }
+        col.scale = scale_from_chars(&p.chars, &v.name);
         off += v.ty.width();
         columns.push(col);
     }
@@ -1069,6 +1116,41 @@ fn plan(ds: &Dataset, data_label: &str, timestamp: &str) -> (Plan, Vec<String>, 
                 .collect();
             chars.push((CHAR_MISSING.to_string(), s.join(";")));
         }
+        // Scale membership: as many whole names as fit in one characteristic; the rest are listed as lost.
+        let mut scales = String::new();
+        let mut dropped: Vec<&str> = Vec::new();
+        for sc in &v.scale.scales {
+            let e = escape_sep(sc, '|');
+            let sep = usize::from(!scales.is_empty());
+            if scales.len() + sep + e.len() > CHAR_LIMIT {
+                dropped.push(sc);
+                continue;
+            }
+            if sep == 1 {
+                scales.push('|');
+            }
+            scales.push_str(&e);
+        }
+        if !dropped.is_empty() {
+            losses.push(format!(
+                "`{}`: a Stata characteristic holds at most 67,784 bytes, so membership of {} scale{} will not be kept.",
+                v.name,
+                dropped.len(),
+                if dropped.len() == 1 { "" } else { "s" }
+            ));
+        }
+        if !scales.is_empty() {
+            chars.push((CHAR_SCALES.to_string(), scales));
+        }
+        if v.scale.reversed {
+            chars.push((CHAR_REVERSED.to_string(), "1".to_string()));
+        }
+        if let Some(x) = v.scale.min {
+            chars.push((CHAR_MIN.to_string(), fmt_num(x)));
+        }
+        if let Some(x) = v.scale.max {
+            chars.push((CHAR_MAX.to_string(), fmt_num(x)));
+        }
         vars.push(PlanVar { name, col: ci, kind, ty, fmt, label, codes, labels, chars });
     }
     for (d, vs) in conversions {
@@ -1095,7 +1177,7 @@ fn plan(ds: &Dataset, data_label: &str, timestamp: &str) -> (Plan, Vec<String>, 
         losses.push("The dataset label was cut to 80 characters.".into());
     }
     if !ds.columns.is_empty() {
-        losses.push("Measurement levels, scale membership, notes and the plain-language explanations are not part of the Stata format; the sidecar dictionary keeps them.".into());
+        losses.push("Measurement levels, notes and the plain-language explanations are not part of the Stata format; the sidecar dictionary keeps them.".into());
     }
     (Plan { vars, label, timestamp: timestamp.to_string() }, losses, renamed)
 }
@@ -1681,6 +1763,56 @@ mod tests {
         assert_eq!(ext_reason(".a (Refused)"), Some((1, Some("Refused"))));
         assert_eq!(ext_reason(".z"), Some((26, None)));
         assert_eq!(ext_reason("not a number"), None);
+    }
+
+    #[test]
+    fn scales_reversed_items_and_ranges_round_trip() {
+        let mut ds = sample();
+        ds.columns[1].var.scale = ScaleInfo { scales: vec!["Trust".into(), "Team | climate".into(), "C:\\x".into()], reversed: true, min: Some(1.0), max: Some(5.0) };
+        ds.columns[2].var.scale = ScaleInfo { scales: vec![], reversed: false, min: Some(-0.5), max: Some(0.1 + 0.2) };
+        ds.columns[6].var.scale.scales = vec!["Comments".into()];
+        let out = write(&ds, "", "");
+        assert!(!out.losses.join("\n").contains("scale"), "{:?}", out.losses);
+        let p = read_new(&out.bytes).unwrap();
+        assert!(p.chars.iter().any(|(v, n, c)| v == "trust_1" && n == CHAR_SCALES && c == "Trust|Team \\| climate|C:\\\\x"));
+        assert!(p.chars.iter().any(|(v, n, c)| v == "trust_1" && n == CHAR_REVERSED && c == "1"));
+        assert!(p.chars.iter().any(|(v, n, c)| v == "income" && n == CHAR_MAX && c == "0.30000000000000004"));
+        assert!(!p.chars.iter().any(|(v, n, _)| v == "count" && n.starts_with("prismcodebook_") && n != CHAR_ID));
+        let raw = read_bytes(&out.bytes).unwrap();
+        assert_eq!(by(&raw, "trust_1").scale, ds.columns[1].var.scale);
+        assert_eq!(by(&raw, "income").scale, ds.columns[2].var.scale);
+        assert_eq!(by(&raw, "comment").scale, ds.columns[6].var.scale);
+        assert_eq!(by(&raw, "count").scale, ScaleInfo::default());
+        // The same in the older formats and in both byte orders (with text the older formats can hold).
+        let mut ds = old_sample();
+        ds.columns[1].var.scale = ScaleInfo { scales: vec!["Trust".into(), "Team | climate".into()], reversed: true, min: Some(1.0), max: Some(5.0) };
+        let pl = plan(&ds, "", "").0;
+        for release in [114u16, 115, 117, 119] {
+            for be in [false, true] {
+                let raw = read_bytes(&encode(&ds, &pl, release, be)).unwrap();
+                assert_eq!(by(&raw, "trust_1").scale, ds.columns[1].var.scale, "format {} big-endian {}", release, be);
+            }
+        }
+    }
+
+    #[test]
+    fn files_without_scale_characteristics_read_as_before() {
+        let raw = read_bytes(&write(&sample(), "", "").bytes).unwrap();
+        assert!(raw.columns.iter().all(|c| c.scale == ScaleInfo::default()));
+        let raw = read_bytes(&std::fs::read(fixture("wave1_118.dta")).unwrap()).unwrap();
+        assert!(raw.columns.iter().all(|c| c.scale == ScaleInfo::default()));
+        assert_eq!(split_escaped("a\\|b|c\\\\|", '|'), vec!["a|b".to_string(), "c\\".into(), "".into()]);
+    }
+
+    #[test]
+    fn scale_names_beyond_the_characteristic_limit_are_listed_as_lost() {
+        let mut ds = sample();
+        ds.columns[1].var.scale.scales = vec!["A".into(), "x".repeat(CHAR_LIMIT), "B".into()];
+        let out = write(&ds, "", "");
+        let t = out.losses.join("\n");
+        assert!(t.contains("`trust_1`: a Stata characteristic holds at most 67,784 bytes, so membership of 1 scale will not be kept."), "{}", t);
+        let raw = read_bytes(&out.bytes).unwrap();
+        assert_eq!(by(&raw, "trust_1").scale.scales, vec!["A".to_string(), "B".into()]);
     }
 
     fn fixture(name: &str) -> std::path::PathBuf {
