@@ -159,7 +159,7 @@ export function App() {
         {tab === 'data' && <DataView state={state} onState={onState} />}
         {tab === 'recipe' && <RecipeView state={state} onState={onState} />}
         {tab === 'profile' && <ProfileView state={state} />}
-        {tab === 'export' && <ExportView state={state} onMessage={setMessage} onError={setError} />}
+        {tab === 'export' && <ExportView state={state} onState={setState} onMessage={setMessage} onError={setError} />}
         {tab === 'share' && <ShareView state={state} onMessage={setMessage} />}
         {tab === 'replay' && replay && (
           <ReplayView
@@ -233,7 +233,73 @@ function Shell(props: { children: ReactNode; busy: boolean; error: string | null
   );
 }
 
-function ExportView(props: { state: State; onMessage: (m: string) => void; onError: (e: string | null) => void }) {
+interface FontFamily {
+  family: string;
+  monospaced: boolean;
+  hasBold: boolean;
+  problem?: string | null;
+}
+
+/** The font of the PDF codebook: the standard fonts, or a family installed on this computer, embedded. */
+function PdfFontPicker(props: { state: State; onState: (s: State) => void; onError: (e: string | null) => void }) {
+  const [families, setFamilies] = useState<FontFamily[] | null>(null);
+  const current = props.state.pdfFont;
+  async function choose(family: string, mono: string) {
+    props.onError(null);
+    try {
+      props.onState(await call<State>('codebook.setFont', family ? { family, mono: mono || undefined } : {}));
+    } catch (e) {
+      props.onError(errorText(e));
+    }
+  }
+  if (!families)
+    return (
+      <p>
+        PDF font: {current ? current.family + (current.mono ? `, code in ${current.mono}` : '') : 'the standard fonts'}.{' '}
+        <button type="button" className="link" onClick={() => call<FontFamily[]>('fonts.list').then(setFamilies, (e) => props.onError(errorText(e)))}>
+          Choose a font from this computer
+        </button>
+      </p>
+    );
+  const usable = families.filter((f) => !f.problem);
+  return (
+    <div className="row gap wrap">
+      <label className="field">
+        <span>PDF font</span>
+        <select value={current?.family ?? ''} onChange={(e) => choose(e.target.value, current?.mono ?? '')}>
+          <option value="">Standard fonts (not embedded)</option>
+          {usable.map((f) => (
+            <option key={f.family} value={f.family}>
+              {f.family}
+              {f.hasBold ? '' : ' (no bold style)'}
+            </option>
+          ))}
+        </select>
+        <small className="muted">
+          A font from this computer is embedded in the PDF, so more characters show and the file meets PDF/UA. {families.length - usable.length} installed{' '}
+          {families.length - usable.length === 1 ? 'family does' : 'families do'} not allow embedding or cannot be used and are not listed.
+        </small>
+      </label>
+      {current && (
+        <label className="field">
+          <span>Font for variable names (optional)</span>
+          <select value={current.mono ?? ''} onChange={(e) => choose(current.family, e.target.value)}>
+            <option value="">The same font</option>
+            {usable
+              .filter((f) => f.monospaced)
+              .map((f) => (
+                <option key={f.family} value={f.family}>
+                  {f.family}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
+function ExportView(props: { state: State; onState: (s: State) => void; onMessage: (m: string) => void; onError: (e: string | null) => void }) {
   const [confirm, setConfirm] = useState<{ what: string; losses: string[]; go: () => Promise<void> } | null>(null);
   const stem = props.state.name.replace(/[^\w.-]+/g, '-');
 
@@ -324,6 +390,7 @@ function ExportView(props: { state: State; onMessage: (m: string) => void; onErr
               PDF
             </button>
           </div>
+          <PdfFontPicker state={props.state} onState={props.onState} onError={props.onError} />
         </div>
         <div className="card">
           <h2>Recipe</h2>

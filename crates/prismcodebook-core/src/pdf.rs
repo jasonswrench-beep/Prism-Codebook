@@ -6,14 +6,145 @@
 //! else (page numbers, table rules, header rows repeated on a new page) is marked as an artifact. The document has a
 //! title shown in the window, a language, bookmarks and XMP metadata.
 //!
-//! Text is set in the standard fonts Helvetica, Helvetica-Bold and Courier with the WinAnsi encoding, not embedded.
-//! A character outside that encoding is shown as `?`, reported in [`PdfOut::unsupported`], and the element that holds
-//! it carries the real text as `/ActualText` so that assistive technology reads it correctly.
+//! By default, text is set in the standard fonts Helvetica, Helvetica-Bold and Courier with the WinAnsi encoding, not
+//! embedded. A TrueType font chosen by the person (one installed on their computer) can be embedded instead, as a
+//! subset holding only the glyphs used, with a ToUnicode map so the text can be searched and read aloud. A character
+//! the font cannot show is shown as `?`, reported in [`PdfOut::unsupported`], and the element that holds it carries
+//! the real text as `/ActualText` so that assistive technology reads it correctly.
 //! The streams are not compressed, and the same codebook and timestamp always give the same bytes.
 
 use crate::codebook::{counts_line, entry_meta, heading, pct, summary_line, Codebook};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
+use std::sync::Arc;
+
+/// A font file to embed, and the face to use when the file is a collection (`.ttc`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontFile {
+    pub bytes: Arc<Vec<u8>>,
+    pub index: u32,
+}
+
+/// The fonts for the body text, headings and code. `None` everywhere gives the standard fonts. When a body font is
+/// given, headings without a bold font and code without a monospaced font use it too, so every character is set in
+/// an embedded font.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PdfFonts {
+    pub regular: Option<FontFile>,
+    pub bold: Option<FontFile>,
+    pub mono: Option<FontFile>,
+}
+
+/// Why a font cannot be embedded, or `None` when it can: its licence bits forbid it, it has no TrueType outlines, or
+/// it cannot be read.
+pub fn embed_problem(bytes: &[u8], index: u32) -> Option<String> {
+    let face = match ttf_parser::Face::parse(bytes, index) {
+        Ok(f) => f,
+        Err(e) => return Some(format!("the font could not be read ({})", e)),
+    };
+    if face.permissions() == Some(ttf_parser::Permissions::Restricted) {
+        return Some("its licence does not allow embedding it in a document".into());
+    }
+    if !face.is_subsetting_allowed() {
+        return Some("its licence does not allow embedding part of it".into());
+    }
+    if face.tables().glyf.is_none() {
+        return Some("it has PostScript outlines; choose a TrueType font".into());
+    }
+    None
+}
+
+/// An embedded font as it is used: the glyphs met so far, renumbered in order of first use, which is the numbering
+/// of the subset written into the file.
+struct Embedded {
+    file: FontFile,
+    name: String,
+    upem: f64,
+    remap: subsetter::GlyphRemapper,
+    /// Advance in thousandths and the text of each glyph of the subset, by its new number.
+    glyphs: Vec<(u32, String)>,
+    cache: HashMap<char, Option<(u16, u32)>>,
+    fixed: bool,
+    italic_angle: f64,
+    ascent: i32,
+    descent: i32,
+    cap: i32,
+    bbox: [i32; 4],
+}
+
+impl Embedded {
+    fn new(file: &FontFile) -> Result<Embedded, String> {
+        if let Some(p) = embed_problem(&file.bytes, file.index) {
+            return Err(format!("the font cannot be used: {}", p));
+        }
+        let face = ttf_parser::Face::parse(&file.bytes, file.index).map_err(|e| e.to_string())?;
+        let upem = face.units_per_em() as f64;
+        let k = |x: f64| (x * 1000.0 / upem).round() as i32;
+        let name: String = face
+            .names()
+            .into_iter()
+            .find(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+            .and_then(|n| n.to_string())
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        let bb = face.global_bounding_box();
+        let notdef = face.glyph_hor_advance(ttf_parser::GlyphId(0)).unwrap_or(0) as f64;
+        Ok(Embedded {
+            file: file.clone(),
+            name: if name.is_empty() { "Font".into() } else { name },
+            upem,
+            remap: subsetter::GlyphRemapper::new(),
+            glyphs: vec![((notdef * 1000.0 / upem).round() as u32, String::new())],
+            cache: HashMap::new(),
+            fixed: face.is_monospaced(),
+            italic_angle: face.italic_angle() as f64,
+            ascent: k(face.ascender() as f64),
+            descent: k(face.descender() as f64),
+            cap: k(face.capital_height().unwrap_or(face.ascender()) as f64),
+            bbox: [k(bb.x_min as f64), k(bb.y_min as f64), k(bb.x_max as f64), k(bb.y_max as f64)],
+        })
+    }
+
+    fn encode(&mut self, ch: char) -> Option<(u16, u32)> {
+        if let Some(x) = self.cache.get(&ch) {
+            return *x;
+        }
+        let face = ttf_parser::Face::parse(&self.file.bytes, self.file.index).ok()?;
+        let r = face.glyph_index(ch).filter(|g| g.0 != 0).map(|g| {
+            let adv = (face.glyph_hor_advance(g).unwrap_or(0) as f64 * 1000.0 / self.upem).round() as u32;
+            let new = self.remap.remap(g.0);
+            if new as usize == self.glyphs.len() {
+                self.glyphs.push((adv, ch.to_string()));
+            }
+            (new, adv)
+        });
+        self.cache.insert(ch, r);
+        r
+    }
+
+    /// The subset's tag: six capital letters that depend on the glyphs used, as the PDF format asks.
+    fn tag(&self) -> String {
+        let mut data = self.name.clone().into_bytes();
+        for (_, t) in &self.glyphs {
+            data.extend_from_slice(t.as_bytes());
+        }
+        let mut h = fnv(&data, 7);
+        (0..6)
+            .map(|_| {
+                let c = (b'A' + (h % 26) as u8) as char;
+                h /= 26;
+                c
+            })
+            .collect()
+    }
+}
+
+enum Slot {
+    Standard,
+    Embedded(Box<Embedded>),
+}
 
 /// A written PDF and the distinct characters it could not show (each written as `?`), in code point order.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,7 +181,15 @@ impl Font {
         }
     }
 
-    /// Advance width of a WinAnsi code in thousandths of the font size.
+    fn idx(self) -> usize {
+        match self {
+            Font::Regular => 0,
+            Font::Bold => 1,
+            Font::Mono => 2,
+        }
+    }
+
+    /// Advance width of a WinAnsi code of the standard font in thousandths of the font size.
     fn advance(self, code: u8) -> u32 {
         if code < 32 {
             return 0;
@@ -150,26 +289,26 @@ fn plain(s: &str) -> String {
     s.replace('`', "")
 }
 
-/// A word: one or more runs with no space between them, and the font of the space before it, if any.
+/// A word: one or more runs with no space between them (each code with its advance), and the space before it, if any.
 struct Word {
-    parts: Vec<(Font, Vec<u8>)>,
+    parts: Vec<(Font, Vec<(u16, u32)>)>,
     units: u32,
-    space: Option<Font>,
+    space: Option<(Font, u16, u32)>,
 }
 
 #[derive(Debug, Clone, Default)]
 struct Line {
-    runs: Vec<(Font, Vec<u8>)>,
+    runs: Vec<(Font, Vec<u16>)>,
     width: f64,
 }
 
 impl Line {
-    fn push(&mut self, f: Font, b: u8, size: f64) {
+    fn push(&mut self, f: Font, code: u16, adv: u32, size: f64) {
         match self.runs.last_mut() {
-            Some((lf, bytes)) if *lf == f => bytes.push(b),
-            _ => self.runs.push((f, vec![b])),
+            Some((lf, codes)) if *lf == f => codes.push(code),
+            _ => self.runs.push((f, vec![code])),
         }
-        self.width += f.advance(b) as f64 * size / 1000.0;
+        self.width += adv as f64 * size / 1000.0;
     }
 }
 
@@ -179,29 +318,29 @@ fn wrap(words: Vec<Word>, size: f64, max: f64) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut line = Line::default();
     for w in words {
-        let sp = w.space.map(|f| f.advance(b' ') as f64 * k).unwrap_or(0.0);
+        let sp = w.space.map(|(_, _, a)| a as f64 * k).unwrap_or(0.0);
         let ww = w.units as f64 * k;
         if !line.runs.is_empty() && line.width + sp + ww > max + 0.001 {
             lines.push(std::mem::take(&mut line));
         }
         if !line.runs.is_empty() {
-            if let Some(f) = w.space {
-                line.push(f, b' ', size);
+            if let Some((f, c, a)) = w.space {
+                line.push(f, c, a, size);
             }
         }
         if line.runs.is_empty() && ww > max {
-            for (f, bytes) in &w.parts {
-                for &b in bytes {
-                    if !line.runs.is_empty() && line.width + f.advance(b) as f64 * k > max + 0.001 {
+            for (f, codes) in &w.parts {
+                for &(c, a) in codes {
+                    if !line.runs.is_empty() && line.width + a as f64 * k > max + 0.001 {
                         lines.push(std::mem::take(&mut line));
                     }
-                    line.push(*f, b, size);
+                    line.push(*f, c, a, size);
                 }
             }
         } else {
-            for (f, bytes) in &w.parts {
-                for &b in bytes {
-                    line.push(*f, b, size);
+            for (f, codes) in &w.parts {
+                for &(c, a) in codes {
+                    line.push(*f, c, a, size);
                 }
             }
         }
@@ -262,6 +401,8 @@ struct Layout {
     unsupported: BTreeSet<char>,
     /// Destinations: the title first, then each entry's heading, as page and top.
     dests: Vec<(usize, f64)>,
+    /// The font of each style: regular, bold, code.
+    slots: [Slot; 3],
 }
 
 impl Layout {
@@ -312,18 +453,49 @@ impl Layout {
         self.out().push_str("EMC\n");
     }
 
-    fn put_line(&mut self, line: &Line, x: f64, baseline: f64, size: f64) {
-        let c = self.out();
+    /// The code and advance of a character in a font, or `None` when the font cannot show it.
+    fn encode(&mut self, f: Font, ch: char) -> Option<(u16, u32)> {
+        match &mut self.slots[f.idx()] {
+            Slot::Standard => win_ansi(ch).map(|b| (b as u16, f.advance(b))),
+            Slot::Embedded(e) => e.encode(ch),
+        }
+    }
+
+    /// The code shown for a character the font lacks.
+    fn fallback(&mut self, f: Font) -> (u16, u32) {
+        self.encode(f, '?').unwrap_or((0, 500))
+    }
+
+    fn line_ops(&self, line: &Line, x: f64, baseline: f64, size: f64) -> String {
+        let mut c = String::new();
         let _ = writeln!(c, "BT\n1 0 0 1 {} {} Tm", num(x), num(baseline));
         let mut font = None;
-        for (f, bytes) in &line.runs {
+        for (f, codes) in &line.runs {
             if font != Some(*f) {
                 let _ = writeln!(c, "/{} {} Tf", f.key(), num(size));
                 font = Some(*f);
             }
-            let _ = writeln!(c, "{} Tj", lit(bytes));
+            match self.slots[f.idx()] {
+                Slot::Standard => {
+                    let bytes: Vec<u8> = codes.iter().map(|&x| x as u8).collect();
+                    let _ = writeln!(c, "{} Tj", lit(&bytes));
+                }
+                Slot::Embedded(_) => {
+                    c.push('<');
+                    for x in codes {
+                        let _ = write!(c, "{:04X}", x);
+                    }
+                    c.push_str("> Tj\n");
+                }
+            }
         }
         c.push_str("ET\n");
+        c
+    }
+
+    fn put_line(&mut self, line: &Line, x: f64, baseline: f64, size: f64) {
+        let ops = self.line_ops(line, x, baseline, size);
+        self.out().push_str(&ops);
     }
 
     /// The lines of `text` for an element, recording characters that cannot be shown. When there are any, the
@@ -331,7 +503,7 @@ impl Layout {
     fn prepare(&mut self, elem: usize, text: &str, st: Style, width: f64) -> Vec<Line> {
         let mut words: Vec<Word> = Vec::new();
         let mut cur: Option<Word> = None;
-        let mut pending: Option<Font> = None;
+        let mut pending: Option<(Font, u16, u32)> = None;
         let mut bad = false;
         for (f, s) in segs(text, st.font) {
             for ch in s.chars() {
@@ -339,18 +511,22 @@ impl Layout {
                     if let Some(w) = cur.take() {
                         words.push(w);
                     }
-                    pending = Some(f);
+                    let (c, a) = match self.encode(f, ' ') {
+                        Some(x) => x,
+                        None => self.fallback(f),
+                    };
+                    pending = Some((f, c, a));
                     continue;
                 }
                 if (ch as u32) < 0x20 || (0x7F..0xA0).contains(&(ch as u32)) {
                     continue;
                 }
-                let b = match win_ansi(ch) {
-                    Some(b) => b,
+                let (b, adv) = match self.encode(f, ch) {
+                    Some(x) => x,
                     None => {
                         self.unsupported.insert(ch);
                         bad = true;
-                        b'?'
+                        self.fallback(f)
                     }
                 };
                 let w = cur.get_or_insert_with(|| Word {
@@ -360,10 +536,10 @@ impl Layout {
                 });
                 pending = None;
                 match w.parts.last_mut() {
-                    Some((lf, bytes)) if *lf == f => bytes.push(b),
-                    _ => w.parts.push((f, vec![b])),
+                    Some((lf, codes)) if *lf == f => codes.push((b, adv)),
+                    _ => w.parts.push((f, vec![(b, adv)])),
                 }
-                w.units += f.advance(b);
+                w.units += adv;
             }
         }
         if let Some(w) = cur.take() {
@@ -510,7 +686,11 @@ impl Layout {
             let lines = self.prepare(lbody, it, BODY, WIDTH - INDENT);
             self.need(lines.len().min(2) as f64 * BODY.lead);
             let mut bullet = Line::default();
-            bullet.push(Font::Regular, 0x95, BODY.size);
+            let (c, a) = match self.encode(Font::Regular, '\u{2022}') {
+                Some(x) => x,
+                None => self.encode(Font::Regular, '-').unwrap_or((0, 500)),
+            };
+            bullet.push(Font::Regular, c, a, BODY.size);
             let base = self.y - BODY.ascent();
             self.mc_begin(lbl);
             self.put_line(&bullet, LEFT + 6.0, base, BODY.size);
@@ -604,9 +784,24 @@ fn stream(dict_extra: &str, data: &[u8]) -> Vec<u8> {
     o
 }
 
-/// The codebook as a tagged PDF. `created` is an ISO 8601 UTC timestamp such as `2026-12-08T10:00:00Z`.
+/// The codebook as a tagged PDF in the standard fonts. `created` is an ISO 8601 UTC timestamp such as
+/// `2026-12-08T10:00:00Z`.
 pub fn pdf(cb: &Codebook, created: &str) -> PdfOut {
-    let mut l = Layout { pages: Vec::new(), elems: Vec::new(), annots: Vec::new(), y: TOP, unsupported: BTreeSet::new(), dests: Vec::new() };
+    pdf_with(cb, created, &PdfFonts::default()).expect("the standard fonts need nothing that can fail")
+}
+
+/// The codebook as a tagged PDF in the fonts given; fails only when a font cannot be embedded.
+pub fn pdf_with(cb: &Codebook, created: &str, fonts: &PdfFonts) -> Result<PdfOut, String> {
+    let slot = |f: &Option<FontFile>| -> Result<Slot, String> {
+        Ok(match f {
+            None => Slot::Standard,
+            Some(f) => Slot::Embedded(Box::new(Embedded::new(f)?)),
+        })
+    };
+    let bold = fonts.bold.clone().or_else(|| fonts.regular.clone());
+    let mono = fonts.mono.clone().or_else(|| fonts.regular.clone());
+    let slots = [slot(&fonts.regular)?, slot(&bold)?, slot(&mono)?];
+    let mut l = Layout { pages: Vec::new(), elems: Vec::new(), annots: Vec::new(), y: TOP, unsupported: BTreeSet::new(), dests: Vec::new(), slots };
     l.new_page();
     let doc = l.elem("Document", None, None);
 
@@ -686,18 +881,63 @@ pub fn pdf(cb: &Codebook, created: &str) -> PdfOut {
     let n_pages = l.pages.len();
     for i in 0..n_pages {
         let mut line = Line::default();
-        for b in format!("Page {} of {}", i + 1, n_pages).bytes() {
-            line.push(Font::Regular, b, FOOTER_SIZE);
+        for ch in format!("Page {} of {}", i + 1, n_pages).chars() {
+            let (c, a) = match l.encode(Font::Regular, ch) {
+                Some(x) => x,
+                None => l.fallback(Font::Regular),
+            };
+            line.push(Font::Regular, c, a, FOOTER_SIZE);
         }
         let x = (PAGE_W - line.width) / 2.0;
+        let ops = l.line_ops(&line, x, 40.0, FOOTER_SIZE);
         let c = &mut l.pages[i].content;
         c.push_str("/Artifact <</Type /Pagination /Subtype /Footer>> BDC\n");
-        let _ = writeln!(c, "BT\n1 0 0 1 {} {} Tm\n/F1 {} Tf\n{} Tj\nET", num(x), num(40.0), num(FOOTER_SIZE), lit(&line.runs[0].1));
+        c.push_str(&ops);
         c.push_str("EMC\n");
     }
 
-    let bytes = write(cb, created, &l);
-    PdfOut { bytes, unsupported: l.unsupported.into_iter().collect() }
+    let bytes = write(cb, created, &l)?;
+    Ok(PdfOut { bytes, unsupported: l.unsupported.into_iter().collect() })
+}
+
+/// The objects of an embedded font: the descendant font, the subset font file and the ToUnicode map.
+fn embedded_objects(e: &Embedded, descriptor: usize, base: usize) -> Result<(String, String, [Vec<u8>; 3]), String> {
+    let name = format!("{}+{}", e.tag(), e.name);
+    let sub = subsetter::subset(&e.file.bytes, e.file.index, &e.remap).map_err(|x| format!("the font {} could not be subset: {}", e.name, x))?;
+    let widths: Vec<String> = e.glyphs.iter().map(|g| g.0.to_string()).collect();
+    let cid = format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {} 0 R /DW 1000 /W [0 [{}]] /CIDToGIDMap /Identity >>",
+        name,
+        descriptor,
+        widths.join(" ")
+    );
+    let mut cmap = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
+    let mapped: Vec<(usize, &String)> = e.glyphs.iter().enumerate().filter(|(_, g)| !g.1.is_empty()).map(|(k, g)| (k, &g.1)).collect();
+    for chunk in mapped.chunks(100) {
+        let _ = writeln!(cmap, "{} beginbfchar", chunk.len());
+        for (k, t) in chunk {
+            let hex: String = t.encode_utf16().map(|u| format!("{:04X}", u)).collect();
+            let _ = writeln!(cmap, "<{:04X}> <{}>", k, hex);
+        }
+        cmap.push_str("endbfchar\n");
+    }
+    cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend");
+    let type0 = format!("<< /Type /Font /Subtype /Type0 /BaseFont /{} /Encoding /Identity-H /DescendantFonts [{} 0 R] /ToUnicode {} 0 R >>", name, base, base + 2);
+    let descr = format!(
+        "<< /Type /FontDescriptor /FontName /{} /Flags {} /FontBBox [{} {} {} {}] /ItalicAngle {} /Ascent {} /Descent {} /CapHeight {} /StemV 80 /FontFile2 {} 0 R >>",
+        name,
+        if e.fixed { 33 } else { 32 },
+        e.bbox[0],
+        e.bbox[1],
+        e.bbox[2],
+        e.bbox[3],
+        num(e.italic_angle),
+        e.ascent,
+        e.descent,
+        e.cap,
+        base + 1
+    );
+    Ok((type0, descr, [cid.into_bytes(), stream(&format!(" /Length1 {}", sub.len()), &sub), stream("", cmap.as_bytes())]))
 }
 
 fn widths_array(f: Font) -> String {
@@ -712,7 +952,17 @@ fn widths_array(f: Font) -> String {
     s
 }
 
-fn xmp(title: &str, created: &str) -> String {
+/// XMP metadata. `ua` claims PDF/UA-1, which is made only when every font is embedded.
+fn xmp(title: &str, created: &str, ua: bool) -> String {
+    let x = xmp_base(title, created);
+    if !ua {
+        return x;
+    }
+    x.replace("xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\">", "xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\" xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\">")
+        .replace("</pdf:Producer>\n", "</pdf:Producer>\n<pdfuaid:part>1</pdfuaid:part>\n")
+}
+
+fn xmp_base(title: &str, created: &str) -> String {
     format!(
         "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\">\n<dc:format>application/pdf</dc:format>\n<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{t}</rdf:li></rdf:Alt></dc:title>\n<dc:language><rdf:Bag><rdf:li>en</rdf:li></rdf:Bag></dc:language>\n<xmp:CreateDate>{d}</xmp:CreateDate>\n<xmp:ModifyDate>{d}</xmp:ModifyDate>\n<xmp:MetadataDate>{d}</xmp:MetadataDate>\n<xmp:CreatorTool>Prism Codebook</xmp:CreatorTool>\n<pdf:Producer>Prism Codebook</pdf:Producer>\n</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>",
         t = xml(title),
@@ -723,14 +973,16 @@ fn xmp(title: &str, created: &str) -> String {
 /// Serialises the laid-out document. Object numbers: 1 catalog, 2 page tree, 3 structure tree root, 4 outline root,
 /// 5 metadata, 6 document information, 7 to 9 fonts, 10 to 12 font descriptors, then pages with their content
 /// streams, link annotations, structure elements and bookmarks.
-fn write(cb: &Codebook, created: &str, l: &Layout) -> Vec<u8> {
+fn write(cb: &Codebook, created: &str, l: &Layout) -> Result<Vec<u8>, String> {
     let np = l.pages.len();
     let page_obj = |i: usize| 13 + 2 * i;
     let first_annot = 13 + 2 * np;
     let first_elem = first_annot + l.annots.len();
     let first_outline = first_elem + l.elems.len();
     let n_entries = cb.entries.len();
-    let total = first_outline + 1 + n_entries - 1;
+    let n_embedded = l.slots.iter().filter(|s| matches!(s, Slot::Embedded(_))).count();
+    let first_font_extra = first_outline + 1 + n_entries;
+    let total = first_font_extra - 1 + 3 * n_embedded;
     let dest = |k: usize| {
         let (p, y) = l.dests[k];
         format!("[{} 0 R /XYZ {} {} null]", page_obj(p), num(LEFT), num(y))
@@ -773,7 +1025,7 @@ fn write(cb: &Codebook, created: &str, l: &Layout) -> Vec<u8> {
     } else {
         set(4, format!("<< /Type /Outlines /First {0} 0 R /Last {0} 0 R /Count {1} >>", first_outline, 1 + n_entries).into_bytes());
     }
-    set(5, stream(" /Type /Metadata /Subtype /XML", xmp(&cb.title, created).as_bytes()));
+    set(5, stream(" /Type /Metadata /Subtype /XML", xmp(&cb.title, created, n_embedded == 3).as_bytes()));
     let date = pdf_date(created);
     set(
         6,
@@ -785,7 +1037,18 @@ fn write(cb: &Codebook, created: &str, l: &Layout) -> Vec<u8> {
         (Font::Bold, "Helvetica-Bold", 32, "[-170 -228 1003 962]", 718, -207, 718, 140),
         (Font::Mono, "Courier", 33, "[-23 -250 715 805]", 629, -157, 562, 51),
     ];
+    let mut extra = first_font_extra;
     for (k, (f, name, flags, bbox, ascent, descent, cap, stem)) in fonts.iter().enumerate() {
+        if let Slot::Embedded(e) = &l.slots[k] {
+            let (type0, descr, objs3) = embedded_objects(e, 10 + k, extra)?;
+            set(7 + k, type0.into_bytes());
+            set(10 + k, descr.into_bytes());
+            for (j, o) in objs3.into_iter().enumerate() {
+                set(extra + j, o);
+            }
+            extra += 3;
+            continue;
+        }
         set(
             7 + k,
             format!(
@@ -920,7 +1183,7 @@ fn write(cb: &Codebook, created: &str, l: &Layout) -> Vec<u8> {
     }
     let _ = write!(x, "trailer\n<< /Size {} /Root 1 0 R /Info 6 0 R /ID [<{id}> <{id}>] >>\nstartxref\n{}\n%%EOF\n", total + 1, xref, id = id);
     out.extend_from_slice(x.as_bytes());
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1063,13 +1326,76 @@ mod tests {
         assert_eq!(win_ansi('\u{4E2D}'), None);
         assert_eq!(Font::Regular.advance(b'A'), 667);
         assert_eq!(Font::Bold.advance(b'i'), 278);
-        let w = |s: &str| Word { parts: vec![(Font::Regular, s.as_bytes().to_vec())], units: s.bytes().map(|b| Font::Regular.advance(b)).sum(), space: Some(Font::Regular) };
+        let w = |s: &str| Word {
+            parts: vec![(Font::Regular, s.bytes().map(|b| (b as u16, Font::Regular.advance(b))).collect())],
+            units: s.bytes().map(|b| Font::Regular.advance(b)).sum(),
+            space: Some((Font::Regular, 32, Font::Regular.advance(b' '))),
+        };
         let lines = wrap(vec![w("aaaa"), w("bbbb"), w("cccc")], 10.0, 50.0);
         assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0].runs[0].1, b"aaaa bbbb".to_vec());
+        assert_eq!(lines[0].runs[0].1, b"aaaa bbbb".iter().map(|&b| b as u16).collect::<Vec<_>>());
         assert!(lines.iter().all(|l| l.width <= 50.0));
         let long = wrap(vec![w("xxxxxxxxxxxxxxxxxxxx")], 10.0, 30.0);
         assert!(long.len() > 1 && long.iter().all(|l| l.width <= 30.0));
+    }
+
+    /// A font installed on this computer, if there is one to try.
+    fn system_font(names: &[&str]) -> Option<FontFile> {
+        let dirs = [std::env::var("WINDIR").map(|w| format!("{}\\Fonts", w)).unwrap_or_default(), "/usr/share/fonts/truetype/dejavu".into(), "/Library/Fonts".into(), "/System/Library/Fonts/Supplemental".into()];
+        for d in &dirs {
+            for n in names {
+                if let Ok(b) = std::fs::read(std::path::Path::new(d).join(n)) {
+                    return Some(FontFile { bytes: Arc::new(b), index: 0 });
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn an_embedded_font_shows_more_characters_and_maps_them_back_to_text() {
+        let Some(regular) = system_font(&["arial.ttf", "DejaVuSans.ttf", "Arial.ttf"]) else {
+            eprintln!("no TrueType font found to embed; skipped");
+            return;
+        };
+        let bold = system_font(&["arialbd.ttf", "DejaVuSans-Bold.ttf", "Arial Bold.ttf"]);
+        let mut cb = codebook(6);
+        cb.entries[0].label = "Score \u{2265} 3 (\u{03B1} scale), caf\u{00E9}".into();
+        let fonts = PdfFonts { regular: Some(regular.clone()), bold, mono: None };
+        let out = pdf_with(&cb, "2026-12-08T10:00:00Z", &fonts).unwrap();
+        let b = &out.bytes;
+        assert!(!out.unsupported.contains(&'\u{03B1}'), "{:?}", out.unsupported);
+        for want in [&b"/Subtype /Type0"[..], b"/Encoding /Identity-H", b"/FontFile2", b"/ToUnicode", b"/CIDToGIDMap /Identity", b"beginbfchar"] {
+            assert!(find(b, want).is_some(), "missing {}", String::from_utf8_lossy(want));
+        }
+        // The alpha's glyph maps back to U+03B1 for search and screen readers.
+        assert!(find(b, b"<03B1>").is_some());
+        assert!(find(b, b"/Helvetica").is_none() && find(b, b"/Courier").is_none(), "every style is embedded");
+        // The subset is far smaller than the font file.
+        assert!(b.len() < regular.bytes.len());
+        assert_eq!(out, pdf_with(&cb, "2026-12-08T10:00:00Z", &fonts).unwrap(), "the same every time");
+        if let Ok(path) = std::env::var("PRISMCODEBOOK_PDF_SAMPLE_FONT") {
+            std::fs::write(&path, b).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_font_that_forbids_embedding_is_refused() {
+        assert!(embed_problem(b"not a font", 0).unwrap().contains("could not be read"));
+        let Some(mut f) = system_font(&["arial.ttf", "DejaVuSans.ttf", "Arial.ttf"]) else { return };
+        // Set the OS/2 table's embedding bits (fsType, at offset 8) to "restricted".
+        let bytes = Arc::make_mut(&mut f.bytes);
+        let n = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+        let os2 = (0..n)
+            .map(|i| 12 + 16 * i)
+            .find(|&o| &bytes[o..o + 4] == b"OS/2")
+            .map(|o| u32::from_be_bytes([bytes[o + 8], bytes[o + 9], bytes[o + 10], bytes[o + 11]]) as usize)
+            .unwrap();
+        bytes[os2 + 8] = 0;
+        bytes[os2 + 9] = 2;
+        assert!(embed_problem(&f.bytes, 0).unwrap().contains("does not allow"));
+        let e = pdf_with(&codebook(1), "2026-12-08T10:00:00Z", &PdfFonts { regular: Some(f), ..Default::default() }).unwrap_err();
+        assert!(e.contains("cannot be used"), "{}", e);
     }
 
     /// Writes a sample to the path in `PRISMCODEBOOK_PDF_SAMPLE`, for checking with a PDF validator.

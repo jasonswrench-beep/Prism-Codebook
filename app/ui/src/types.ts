@@ -116,6 +116,7 @@ export interface SourceEntry {
 export interface State {
   open: boolean;
   name: string;
+  pdfFont?: { family: string; mono?: string } | null;
   folder: string;
   source: SourceEntry;
   sources: SourceEntry[];

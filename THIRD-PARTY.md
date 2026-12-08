@@ -49,6 +49,7 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
 | rust_xlsxwriter | 0.105.0 | MIT OR Apache-2.0 |
+| rustc-hash | 2.1.4 | Apache-2.0 OR MIT |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 |
 | serde | 1.0.229 | MIT OR Apache-2.0 |
@@ -58,8 +59,10 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | sha2 | 0.11.3 | MIT OR Apache-2.0 |
 | simd-adler32 | 0.3.10 | MIT |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 |
+| subsetter | 0.2.6 | MIT OR Apache-2.0 |
 | syn | 2.0.119 | MIT OR Apache-2.0 |
 | syn | 3.0.10 | MIT OR Apache-2.0 |
+| ttf-parser | 0.25.1 | MIT OR Apache-2.0 |
 | typed-path | 0.13.0 | MIT OR Apache-2.0 |
 | typenum | 1.20.1 | MIT OR Apache-2.0 |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
@@ -171,7 +174,6 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | precomputed-hash | 0.1.1 | MIT |
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib |
 | rfd | 0.18.0 | MIT |
-| rustc-hash | 2.1.4 | Apache-2.0 OR MIT |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 |
 | same-file | 1.0.6 | Unlicense/MIT |
 | schemars | 0.8.22 | MIT |

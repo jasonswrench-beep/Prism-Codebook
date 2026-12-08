@@ -24,6 +24,8 @@ calamine = { version = "0.40", default-features = false }
 rust_xlsxwriter = { version = "0.105", default-features = false }
 tempfile = "3"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
+ttf-parser = "0.25"
+subsetter = { version = "0.2", default-features = false }
 
 [profile.release]
 lto = "thin"

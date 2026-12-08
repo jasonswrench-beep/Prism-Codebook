@@ -62,7 +62,7 @@ Options: `reverseInto` (`newVariables`, the default, or `inPlace`), `suffix` (de
 |---|---|---|
 | `share.suggest` | optional `k` | A suggested choice for every variable with the reason, which variables look like quasi-identifiers, and the disclosure review of the data as they are |
 | `share.preview` | `spec`, optional `quasi` (variable IDs), optional `k` (default 5) | The masking record and the disclosure review of the copy. Nothing is written |
-| `share.export` | `spec`, `name`, optional `quasi`, `k` | Writes `shares/<name>/` (data.csv, data.dictionary.json, masking-record.md and .html, disclosure-report.md and .html, share-settings.json) and, when identifiers were replaced, `private/links-<name>.csv`. Refused when a copy of that name exists. Returns `{ folder, files, linkFile }` |
+| `share.export` | `spec`, `name`, optional `quasi`, `k`, `formats` (any of `spss`, `xlsx`, `stata`), `confirm` | Writes `shares/<name>/` (data.csv, data.dictionary.json, masking-record.md and .html, disclosure-report.md and .html, share-settings.json) and, when identifiers were replaced, `private/links-<name>.csv`. With `formats`, also data.sav, data.xlsx or data.dta; when a format cannot hold everything, returns `{ needsConfirm, losses }` by format and writes nothing until called again with `confirm`. Refused when a copy of that name exists. Returns `{ folder, files, linkFile }` |
 
 `spec` is `{ masks: [{ var, action, ... }], shuffleRows }`. Actions: `keep`, `remove`, `pseudonymize`, `topCode { at }`, `bottomCode { at }`, `band { width, start }`, `round { to }`, `dateTo { unit: year|month }`, `suppressRare { min }`. Variables not listed are kept.
 
@@ -77,6 +77,8 @@ Options: `reverseInto` (`newVariables`, the default, or `inPlace`), `suffix` (de
 | `export.lossCheck` | `format` (`spss`, `stata`, `xlsx` or `csv-plain`) | The list of losses only |
 | `export.all` | none | Writes CSV, dictionary (JSON, CSV, HTML), codebook (HTML, Word, PDF), report (HTML, Markdown), recipe and R script into `exports/` |
 | `export.codebook` | `path`, `format` (`html`, `docx` or `pdf`) | Writes the codebook: one entry per variable with response options and counts, missing codes, how it was made, and summary statistics. For a PDF, `warnings` names any character the PDF's font cannot show |
+| `fonts.list` | none | The font families installed on this computer: `{ family, monospaced, hasBold, problem }`, where `problem` says why a family cannot be embedded (its licence bits, PostScript outlines) |
+| `codebook.setFont` | optional `family`, optional `mono` | Saves the PDF codebook's font in project.json and returns the state; without `family`, back to the standard fonts. A family that is not installed or cannot be embedded is refused |
 | `recipe.export` | `path` | Writes the current recipe |
 | `export.r` | `path` | Writes the recipe as an R script that reads the source file from its own folder and writes `clean-from-r.csv` |
 

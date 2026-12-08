@@ -43,6 +43,9 @@ pub struct ProjectFile {
     /// Other files whose columns merge steps bring in (`m1`, `m2`, ...).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merge_files: Vec<MergeFile>,
+    /// A font installed on the computer for the PDF codebook; the standard fonts when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_font: Option<crate::fonts::FontChoice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

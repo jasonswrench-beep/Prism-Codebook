@@ -32,11 +32,14 @@
 //!   scale.apply { path, mapping, options? }                                 -> { added, notes, state }
 //!   share.suggest { k? }                                                    -> { suggestions, disclosure, k }
 //!   share.preview { spec, quasi?, k? }                                      -> { record, disclosure }
-//!   share.export { spec, name, quasi?, k? }                                 -> { folder, files, linkFile? }
+//!   share.export { spec, name, quasi?, k?, formats?, confirm? }                                 -> { folder, files, linkFile? }
+//!   fonts.list                                                              -> [Family]
+//!   codebook.setFont { family?, mono? }                                     -> State
 //!   merge.addFile { path, sheet? }                                          -> { file, state }
 //!   merge.files                                                             -> [MergeFileInfo]
 //!   merge.check { step }                                                    -> MergeCheck
 
+pub mod fonts;
 pub mod project;
 
 use prismcodebook_core::export::{self, Provenance};
@@ -259,6 +262,20 @@ impl Api {
                 Ok(json!({ "record": record, "disclosure": share::disclosure(&copy, Some(&quasi), k) }))
             }
             "share.export" => self.share_export(&a),
+            "fonts.list" => Ok(serde_json::to_value(fonts::families()).unwrap()),
+            "codebook.setFont" => {
+                let family = opt_s(&a, "family").filter(|f| !f.trim().is_empty());
+                let mono = opt_s(&a, "mono").filter(|f| !f.trim().is_empty());
+                let choice = family.map(|family| fonts::FontChoice { family, mono });
+                // Refuse a font that cannot be used here, so the choice saved is one that works.
+                if let Some(c) = &choice {
+                    fonts::resolve(c).map_err(|e| ApiError::new("font", e))?;
+                }
+                let l = self.loaded.as_mut().ok_or_else(no_project)?;
+                l.project.file.pdf_font = choice;
+                l.project.save()?;
+                self.state()
+            }
             "merge.addFile" => self.merge_add_file(&a),
             "merge.files" => {
                 let l = self.l()?;
@@ -444,9 +461,47 @@ impl Api {
             return Err(ApiError::new("share", format!("a shareable copy named {} already exists; choose another name", name)));
         }
         let stamp = now();
+        // The data in the other formats asked for, with what each cannot hold; nothing is written until the person
+        // has seen those losses and confirmed.
+        let formats: Vec<String> = a.get("formats").and_then(|f| f.as_array()).map(|f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let mut extra: Vec<(&str, Vec<u8>)> = Vec::new();
+        let mut losses = serde_json::Map::new();
+        for f in &formats {
+            let (file, bytes, warn) = match f.as_str() {
+                "spss" => {
+                    let created = spss_stamp(&stamp);
+                    let out = io::spss::write(&copy, &l.project.file.name, (&created.0, &created.1));
+                    let mut w = out.losses.clone();
+                    w.extend(out.renamed.iter().map(|(a, b)| format!("`{}` will be named `{}` to meet SPSS naming rules.", a, b)));
+                    ("data.sav", out.bytes, w)
+                }
+                "stata" => {
+                    let out = io::stata::write(&copy, &l.project.file.name, &stata_stamp(&stamp));
+                    let w = stata_warnings(&out);
+                    ("data.dta", out.bytes, w)
+                }
+                "xlsx" | "excel" => {
+                    let out = io::xlsx::write(&copy, &self.provenance()?)?;
+                    ("data.xlsx", out.bytes, out.losses)
+                }
+                other => return Err(ApiError::new("args", format!("`{}` is not a format for a shareable copy (spss, xlsx, stata)", other))),
+            };
+            if !warn.is_empty() {
+                losses.insert(f.clone(), json!(warn));
+            }
+            extra.push((file, bytes));
+        }
+        if !losses.is_empty() && !a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return Ok(json!({ "needsConfirm": true, "losses": losses }));
+        }
         let prov = self.provenance()?;
         let src = share::ShareSource { project: l.project.file.name.clone(), source_file: prov.source_file.clone(), source_sha256: prov.source_sha256.clone(), recipe_version: prov.recipe_version, created: stamp.clone() };
         let mut files = Vec::new();
+        for (file, bytes) in &extra {
+            let p = folder.join(file);
+            write_bytes(&p, bytes)?;
+            files.push(p.display().to_string());
+        }
         let mut put = |file: &str, text: &str| -> R<()> {
             let p = folder.join(file);
             write_text(&p, text)?;
@@ -461,7 +516,7 @@ impl Api {
         let title = format!("Disclosure review of the shareable copy {}", name);
         put("disclosure-report.md", &share::disclosure_md(&d, &title))?;
         put("disclosure-report.html", &share::disclosure_html(&d, &title))?;
-        put("share-settings.json", &serde_json::to_string_pretty(&json!({ "spec": a.get("spec"), "quasi": quasi, "k": k, "created": stamp, "recipeVersion": prov.recipe_version })).unwrap())?;
+        put("share-settings.json", &serde_json::to_string_pretty(&json!({ "spec": a.get("spec"), "quasi": quasi, "k": k, "formats": formats, "losses": losses, "created": stamp, "recipeVersion": prov.recipe_version })).unwrap())?;
         let link_file = if links.is_empty() {
             None
         } else {
@@ -473,7 +528,7 @@ impl Api {
             write_text(&p, &t)?;
             Some(p.display().to_string())
         };
-        Ok(json!({ "folder": folder.display().to_string(), "files": files, "linkFile": link_file }))
+        Ok(json!({ "folder": folder.display().to_string(), "files": files, "linkFile": link_file, "losses": losses }))
     }
 
     fn import_preview(&self, a: &Value) -> R<Value> {
@@ -538,7 +593,7 @@ impl Api {
         let recipe = Recipe::new(spec, &ts);
         let project = Project {
             folder: folder.clone(),
-            file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![entry], active_source: "src1".into(), merge_files: vec![] },
+            file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![entry], active_source: "src1".into(), merge_files: vec![], pdf_font: None },
             recipe,
         };
         project.save()?;
@@ -603,6 +658,7 @@ impl Api {
         Ok(json!({
             "open": true,
             "name": p.file.name,
+            "pdfFont": p.file.pdf_font,
             "folder": p.folder.display().to_string(),
             "source": p.source(),
             "sources": p.file.sources,
@@ -744,14 +800,28 @@ impl Api {
             "html" => write_text(path, &prismcodebook_core::codebook::html(&cb))?,
             "docx" | "word" => write_bytes(path, &prismcodebook_core::codebook::docx(&cb, &now()))?,
             "pdf" => {
-                let out = prismcodebook_core::pdf::pdf(&cb, &now());
+                let mut warnings: Vec<String> = Vec::new();
+                // The chosen font, when it is installed here; otherwise the standard fonts, with a warning.
+                let pf = match &l.project.file.pdf_font {
+                    None => prismcodebook_core::pdf::PdfFonts::default(),
+                    Some(c) => fonts::resolve(c).unwrap_or_else(|e| {
+                        warnings.push(format!("The PDF uses the standard fonts: {}.", e));
+                        Default::default()
+                    }),
+                };
+                let out = prismcodebook_core::pdf::pdf_with(&cb, &now(), &pf).map_err(|e| ApiError::new("font", e))?;
                 write_bytes(path, &out.bytes)?;
                 if !out.unsupported.is_empty() {
                     let chars: String = out.unsupported.iter().map(|c| format!("{} (U+{:04X})", c, *c as u32)).collect::<Vec<_>>().join(", ");
-                    return Ok(json!({
-                        "files": [path.display().to_string()],
-                        "warnings": [format!("The PDF's font cannot show {}; {} printed as a question mark, and screen readers still read the right text. The web page and the Word document show every character.", chars, if out.unsupported.len() == 1 { "it is" } else { "they are" })],
-                    }));
+                    warnings.push(format!(
+                        "The PDF's font cannot show {}; {} printed as a question mark, and screen readers still read the right text. {}The web page and the Word document show every character.",
+                        chars,
+                        if out.unsupported.len() == 1 { "it is" } else { "they are" },
+                        if pf.regular.is_none() { "Choosing a font installed on this computer for the PDF may show them. " } else { "" }
+                    ));
+                }
+                if !warnings.is_empty() {
+                    return Ok(json!({ "files": [path.display().to_string()], "warnings": warnings }));
                 }
             }
             other => return Err(ApiError::new("args", format!("`{}` is not a codebook format (html, docx, pdf)", other))),
@@ -897,7 +967,7 @@ impl Api {
             l.project
         } else {
             let name = opt_s(a, "name").unwrap_or_else(|| folder.file_name().and_then(|f| f.to_str()).unwrap_or("Codebook project").to_string());
-            Project { folder: folder.clone(), file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![], active_source: String::new(), merge_files: vec![] }, recipe: updated.clone() }
+            Project { folder: folder.clone(), file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![], active_source: String::new(), merge_files: vec![], pdf_font: None }, recipe: updated.clone() }
         };
         let id = format!("src{}", project.file.sources.len() + 1);
         let (entry, _): (SourceEntry, _) = Project::store_source(&folder, &path, &id, format, &ts)?;

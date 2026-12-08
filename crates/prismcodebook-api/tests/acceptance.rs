@@ -610,6 +610,26 @@ fn a_shareable_copy_masks_what_was_chosen_and_records_it() {
     let out2 = call(&mut api, "share.export", json!({ "spec": spec, "name": "second" }));
     assert_eq!(column(&read_csv(&Path::new(out2["folder"].as_str().unwrap()).join("data.csv")), "RespondentID"), ids_out);
     assert!(api.call("share.export", json!({ "spec": spec, "name": "second" })).is_err(), "a copy is never overwritten");
+
+    // The copy in SPSS, Excel and Stata too: the losses are shown first and nothing is written until confirmed.
+    let ask = call(&mut api, "share.export", json!({ "spec": spec, "name": "formats", "formats": ["spss", "xlsx", "stata"] }));
+    assert_eq!(ask["needsConfirm"], true);
+    assert!(ask["losses"]["stata"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("Measurement levels")));
+    assert!(!dir.path().join("study").join("shares").join("formats").exists());
+    let out3 = call(&mut api, "share.export", json!({ "spec": spec, "name": "formats", "formats": ["spss", "xlsx", "stata"], "confirm": true }));
+    let f3 = Path::new(out3["folder"].as_str().unwrap()).to_path_buf();
+    for f in ["data.sav", "data.xlsx", "data.dta", "data.csv"] {
+        assert!(f3.join(f).exists(), "{}", f);
+    }
+    // Each file holds the masked copy: read back, its canonical CSV is the copy's.
+    let want = std::fs::read_to_string(f3.join("data.csv")).unwrap();
+    for f in ["data.sav", "data.dta"] {
+        let mut api2 = Api::new();
+        call(&mut api2, "project.create", json!({ "folder": dir.path().join(format!("from-{}", f)), "name": "Check", "path": f3.join(f) }));
+        let back = dir.path().join(format!("{}.csv", f));
+        call(&mut api2, "export.csv", json!({ "path": back }));
+        assert_eq!(std::fs::read_to_string(&back).unwrap(), want, "{} holds the masked copy", f);
+    }
 }
 
 #[test]
@@ -813,4 +833,33 @@ fn stata_opens_the_file_and_its_values_match() {
             assert!(same, "{} differs: {} in Prism Codebook, {} in Stata", ours[0][k], x, y);
         }
     }
+}
+
+#[test]
+fn the_pdf_codebook_can_use_a_font_from_this_computer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    call(&mut api, "step.apply", json!({ "step": { "type": "relabel", "var": var_id(&state, "age"), "label": "Age \u{2265} 18 (\u{03b1} check)" } }));
+    let e = api.call("codebook.setFont", json!({ "family": "No Such Font 12345" })).unwrap_err();
+    assert!(e.message.contains("not installed"), "{}", e.message);
+    let fams = call(&mut api, "fonts.list", json!({}));
+    // A family that has the Greek alpha and the sign, so nothing is left as a question mark.
+    let usable: Vec<String> = fams.as_array().unwrap().iter().filter(|f| f["problem"].is_null() && f["hasBold"] == true).map(|f| f["family"].as_str().unwrap().to_string()).collect();
+    let Some(family) = ["Arial", "Segoe UI", "DejaVu Sans", "Helvetica Neue"].iter().find(|f| usable.iter().any(|u| u == *f)) else {
+        eprintln!("no suitable font installed; skipped");
+        return;
+    };
+    let st = call(&mut api, "codebook.setFont", json!({ "family": family }));
+    assert_eq!(st["pdfFont"]["family"], *family);
+    let out = call(&mut api, "export.codebook", json!({ "path": dir.path().join("cb.pdf"), "format": "pdf" }));
+    assert!(out.get("warnings").is_none(), "{}", out);
+    let pdf = std::fs::read(dir.path().join("cb.pdf")).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/FontFile2") && text.contains("<pdfuaid:part>1</pdfuaid:part>"));
+    // The choice is saved with the project; clearing it goes back to the standard fonts.
+    let reopened = call(&mut api, "project.open", json!({ "folder": dir.path().join("study") }));
+    assert_eq!(reopened["pdfFont"]["family"], *family);
+    call(&mut api, "codebook.setFont", json!({}));
+    let out = call(&mut api, "export.codebook", json!({ "path": dir.path().join("cb2.pdf"), "format": "pdf" }));
+    assert!(out["warnings"][0].as_str().unwrap().contains("Choosing a font installed on this computer"));
 }

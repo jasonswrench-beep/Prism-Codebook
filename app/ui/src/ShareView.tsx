@@ -88,6 +88,23 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
   const [preview, setPreview] = useState<{ record: MaskRecordView; disclosure: Disclosure } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [written, setWritten] = useState<{ folder: string; linkFile: string | null } | null>(null);
+  const [formats, setFormats] = useState<string[]>([]);
+  const [losses, setLosses] = useState<Record<string, string[]> | null>(null);
+  async function writeCopy(confirm: boolean) {
+    setError(null);
+    try {
+      const r = await call<{ folder: string; linkFile: string | null; needsConfirm?: boolean; losses?: Record<string, string[]> }>('share.export', { spec, quasi, k, name, formats, confirm });
+      if (r.needsConfirm) {
+        setLosses(r.losses ?? {});
+        return;
+      }
+      setLosses(null);
+      setWritten(r);
+      props.onMessage(`Wrote the shareable copy to ${r.folder}.`);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
 
   useEffect(() => {
     call<{ suggestions: Suggestion[]; k: number }>('share.suggest', {})
@@ -313,20 +330,40 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
             type="button"
             className="primary"
             disabled={!preview || !name.trim()}
-            onClick={async () => {
-              setError(null);
-              try {
-                const r = await call<{ folder: string; linkFile: string | null }>('share.export', { spec, quasi, k, name });
-                setWritten(r);
-                props.onMessage(`Wrote the shareable copy to ${r.folder}.`);
-              } catch (e) {
-                setError(errorText(e));
-              }
-            }}
+            onClick={() => writeCopy(false)}
           >
             Write the shareable copy
           </button>
         </div>
+        <fieldset className="row gap wrap">
+          <legend>Also as (the CSV and its dictionary are always written)</legend>
+          {[
+            ['spss', 'SPSS (.sav)'],
+            ['xlsx', 'Excel (.xlsx)'],
+            ['stata', 'Stata (.dta)'],
+          ].map(([f, label]) => (
+            <label key={f} className="row gap">
+              <input type="checkbox" checked={formats.includes(f)} onChange={() => { setLosses(null); setFormats(formats.includes(f) ? formats.filter((x) => x !== f) : [...formats, f]); }} />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        {losses && (
+          <div className="warn" role="alert">
+            <p>These formats cannot hold everything in the copy:</p>
+            <ul>
+              {Object.entries(losses).flatMap(([f, ws]) => ws.map((w) => <li key={f + w}>{f === 'xlsx' ? 'Excel' : f === 'spss' ? 'SPSS' : 'Stata'}: {w}</li>))}
+            </ul>
+            <div className="row gap">
+              <button type="button" className="primary" onClick={() => writeCopy(true)}>
+                Write it anyway
+              </button>
+              <button type="button" onClick={() => setLosses(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
         {written && (
           <p>
             Written to <span className="mono">{written.folder}</span>: the data, its dictionary, the masking record and the disclosure review.
