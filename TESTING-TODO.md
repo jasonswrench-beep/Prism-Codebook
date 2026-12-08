@@ -18,6 +18,12 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 - [ ] Use a dictionary template on the screen (Recipe tab). Tried in a browser through the development bridge (2026-12-08): a CSV template with a `*` row, a rename and a part that does not fit showed its plan and added 7 steps as one recipe version. Still to try: save the current dictionary as a template, edit it in a spreadsheet with a `*` row and a few renames, read it back as CSV and as Excel, and use another project's dictionary `.json`. The commands are covered by the acceptance test.
 - [ ] Link a real scale saved by Prism Survey (not only the synthetic `tests/fixtures/trust.pscale`), including one with a recode table, a semantic differential and items only suggested for reversal, and check the plan against the scale's published scoring.
 
+## Needs a Mac
+
+- [ ] Double-click `mac/Test Prism Codebook.command` on a Mac: the engine's tests, the interface build, the window's build and the licence list.
+- [ ] Double-click `mac/Open Prism Codebook.command` and walk through import, steps, export, a replay and the Waves tab; check that the file pickers, the font list for the PDF codebook (Mac font folders) and the PDF itself work.
+- [ ] Add the four signing secrets to this repository and run the Mac installer workflow (Actions, Mac installer, Run workflow) from a release tag; open the `.dmg` on a Mac that has never seen the program.
+
 ## Needs software not on the build computer
 
 - [x] Run the exported R script with R 4.6.1 (`PRISMCODEBOOK_RSCRIPT` set to its `Rscript.exe`, since R is not on the path): `r_export_repeats_every_step` and `merge_stack_and_unstack_keep_every_row_accounted_for` both compare every value with the canonical CSV and pass.

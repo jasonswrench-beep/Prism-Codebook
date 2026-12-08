@@ -4,7 +4,7 @@ one is not under a permissive licence (the project's rule: MIT, BSD, Apache 2.0,
     python tools/third_party.py            write THIRD-PARTY.md
     python tools/third_party.py --check    only check, and say what is not permissive
 
-Rust crates come from `cargo tree` for Windows, normal and build dependencies (test-only crates are left out), for the
+Rust crates come from `cargo tree` for Windows and for Apple silicon Macs, normal and build dependencies (test-only crates are left out), for the
 main workspace and the desktop app's workspace. npm packages come from `npm ls --omit=dev` in app/ui, with the licence
 each package's own package.json gives.
 """
@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TARGET = "x86_64-pc-windows-msvc"
+TARGETS = ("x86_64-pc-windows-msvc", "aarch64-apple-darwin")
 # Licence names counted as permissive. An expression passes when every AND part has a permissive choice.
 PERMISSIVE = {
     "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "ISC",
@@ -40,11 +40,14 @@ def permissive(expr):
 
 
 def crates(manifest):
-    out = subprocess.run(
-        ["cargo", "tree", "--manifest-path", manifest, "--target", TARGET, "-e", "normal,build",
-         "--prefix", "none", "--format", "{p}\t{l}", "--workspace"],
-        capture_output=True, text=True, encoding="utf-8", check=True, cwd=ROOT,
-    ).stdout
+    out = "\n".join(
+        subprocess.run(
+            ["cargo", "tree", "--manifest-path", manifest, "--target", target, "-e", "normal,build",
+             "--prefix", "none", "--format", "{p}\t{l}", "--workspace"],
+            capture_output=True, text=True, encoding="utf-8", check=True, cwd=ROOT,
+        ).stdout
+        for target in TARGETS
+    )
     found = {}
     for line in out.splitlines():
         line = line.replace(" (*)", "").strip()
@@ -113,7 +116,7 @@ def main():
         "",
         "One exception to the permissive rule, by name: five crates the window needs (cssparser, cssparser-macros, dtoa-short, selectors and option-ext) are under MPL-2.0, which asks only that changes to those files be shared. Prism Codebook uses them unchanged; their source is at crates.io.",
         "",
-        "Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), called through the `windows` crate; nothing is bundled for it. The window is drawn by the web view built into Windows; the installer fetches it only if the computer lacks it.",
+        "The window is drawn by the web view built into the system: on Windows the installer fetches it only if the computer lacks it, and on a Mac it is part of macOS. The lists below cover both Windows and Apple silicon Macs; a few crates are used on only one of them.",
         "",
         "## Rust crates in the engine and command-line tool",
         "",

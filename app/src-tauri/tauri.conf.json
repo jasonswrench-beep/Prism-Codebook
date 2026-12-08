@@ -31,8 +31,11 @@
     "publisher": "Prism Codebook contributors",
     "copyright": "Apache License 2.0",
     "shortDescription": "Document, clean and score survey data with a recipe that repeats every step",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico", "icons/icon.icns"],
     "licenseFile": "../../LICENSE",
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" },
       "nsis": {

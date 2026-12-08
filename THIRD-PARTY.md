@@ -4,7 +4,7 @@ Everything built into Prism Codebook that others wrote, each with its license as
 
 One exception to the permissive rule, by name: five crates the window needs (cssparser, cssparser-macros, dtoa-short, selectors and option-ext) are under MPL-2.0, which asks only that changes to those files be shared. Prism Codebook uses them unchanged; their source is at crates.io.
 
-Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), called through the `windows` crate; nothing is bundled for it. The window is drawn by the web view built into Windows; the installer fetches it only if the computer lacks it.
+The window is drawn by the web view built into the system: on Windows the installer fetches it only if the computer lacks it, and on a Mac it is part of macOS. The lists below cover both Windows and Apple silicon Macs; a few crates are used on only one of them.
 
 ## Rust crates in the engine and command-line tool
 
@@ -13,12 +13,14 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | aho-corasick | 1.1.5 | Unlicense OR MIT |
 | atoi_simd | 0.18.1 | MIT OR Apache-2.0 |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 |
 | block-buffer | 0.12.2 | MIT OR Apache-2.0 |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 |
 | byteorder | 1.5.1 | Unlicense OR MIT |
 | calamine | 0.40.0 | MIT |
 | cfb | 0.17.0 | MIT |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
+| cfg_aliases | 0.2.2 | MIT |
 | codepage | 0.1.3 | Apache-2.0 OR MIT |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT |
 | constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
@@ -38,10 +40,12 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | hybrid-array | 0.4.15 | MIT OR Apache-2.0 |
 | indexmap | 2.14.2 | Apache-2.0 OR MIT |
 | itoa | 1.0.19 | MIT OR Apache-2.0 |
+| libc | 0.2.191 | MIT OR Apache-2.0 |
 | log | 0.4.35 | MIT OR Apache-2.0 |
 | memchr | 2.8.4 | Unlicense OR MIT |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | multiversion_no_op | 1.0.0 | Apache-2.0 OR MIT |
+| nix | 0.32.0 | MIT |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | quick-xml | 0.42.0 | MIT |
 | quote | 1.0.47 | MIT OR Apache-2.0 |
@@ -88,7 +92,7 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | base64 | 0.23.1 | MIT OR Apache-2.0 |
 | bit-set | 0.11.1 | Apache-2.0 OR MIT |
 | bit-vec | 0.10.2 | Apache-2.0 OR MIT |
-| bitflags | 2.13.2 | MIT OR Apache-2.0 |
+| block2 | 0.6.2 | MIT |
 | brotli | 9.1.5 | BSD-3-Clause AND MIT |
 | brotli-decompressor | 6.4.2 | BSD-3-Clause/MIT |
 | bytes | 1.12.2 | MIT |
@@ -99,6 +103,10 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | cc | 1.13.0 | MIT OR Apache-2.0 |
 | cfb | 0.14.0 | MIT |
 | cookie | 0.18.3 | MIT OR Apache-2.0 |
+| core-foundation | 0.10.1 | MIT OR Apache-2.0 |
+| core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 |
+| core-graphics | 0.25.0 | MIT OR Apache-2.0 |
+| core-graphics-types | 0.2.0 | MIT OR Apache-2.0 |
 | crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 |
 | cssparser | 0.38.0 | MPL-2.0 |
@@ -112,6 +120,7 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | derive_more-impl | 2.1.1 | MIT |
 | dirs | 7.0.0 | MIT OR Apache-2.0 |
 | dirs-sys | 0.5.0 | MIT OR Apache-2.0 |
+| dispatch2 | 0.3.1 | Zlib OR Apache-2.0 OR MIT |
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 |
 | dom_query | 0.30.0 | MIT |
 | dpi | 0.1.2 | Apache-2.0 AND MIT |
@@ -120,11 +129,15 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 |
 | embed-resource | 3.0.12 | MIT |
+| embed_plist | 1.2.2 | MIT OR Apache-2.0 |
 | erased-serde | 0.4.11 | MIT OR Apache-2.0 |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT |
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 |
 | find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 |
 | foldhash | 0.2.0 | Zlib |
+| foreign-types | 0.5.0 | MIT/Apache-2.0 |
+| foreign-types-macros | 0.2.4 | MIT/Apache-2.0 |
+| foreign-types-shared | 0.3.1 | MIT/Apache-2.0 |
 | form_urlencoded | 1.2.3 | MIT OR Apache-2.0 |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 |
 | glob | 0.3.4 | MIT OR Apache-2.0 |
@@ -148,7 +161,6 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | json-patch | 5.0.0 | MIT/Apache-2.0 |
 | jsonptr | 0.8.2 | MIT OR Apache-2.0 |
 | keyboard-types | 0.8.3 | MIT OR Apache-2.0 |
-| libc | 0.2.191 | MIT OR Apache-2.0 |
 | litemap | 0.8.3 | Unicode-3.0 |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 |
 | markup5ever | 0.40.0 | MIT OR Apache-2.0 |
@@ -157,6 +169,15 @@ Text recognition uses the recogniser built into Windows (Windows.Media.Ocr), cal
 | muda | 0.22.2 | Apache-2.0 OR MIT |
 | new_debug_unreachable | 1.0.6 | MIT |
 | num-conv | 0.2.2 | MIT OR Apache-2.0 |
+| objc2 | 0.6.5 | MIT |
+| objc2-app-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-encode | 4.1.0 | MIT |
+| objc2-exception-helper | 0.1.1 | Zlib OR Apache-2.0 OR MIT |
+| objc2-foundation | 0.3.2 | MIT |
+| objc2-quartz-core | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-uniform-type-identifiers | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-web-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | option-ext | 0.2.0 | MPL-2.0 |
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 |
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 |
