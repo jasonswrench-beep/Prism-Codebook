@@ -124,6 +124,30 @@ fn key(c: CellRef<'_>) -> String {
     }
 }
 
+/// A hash of a row's cells that agrees with [`key`]: rows whose cells have the same keys have the same hash.
+fn row_hash(ds: &Dataset, r: usize) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for c in &ds.columns {
+        match c.data.get(r) {
+            CellRef::Sys | CellRef::Text("") => 0u8.hash(&mut h),
+            CellRef::Num(x) => {
+                1u8.hash(&mut h);
+                (if x == 0.0 { 0.0f64 } else { x }).to_bits().hash(&mut h);
+            }
+            CellRef::Text(t) => {
+                2u8.hash(&mut h);
+                t.hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
+fn rows_same(ds: &Dataset, a: usize, b: usize) -> bool {
+    ds.columns.iter().all(|c| key(c.data.get(a)) == key(c.data.get(b)))
+}
+
 pub fn profile_var(ds: &Dataset, col: &Column) -> VarProfile {
     let n = ds.n_rows();
     let (mut valid, mut decl, mut sys) = (0, 0, 0);
@@ -247,7 +271,13 @@ pub fn profile_var(ds: &Dataset, col: &Column) -> VarProfile {
 
 pub fn profile(ds: &Dataset) -> FileProfile {
     let n = ds.n_rows();
-    let variables: Vec<VarProfile> = ds.columns.iter().map(|c| profile_var(ds, c)).collect();
+    // Each variable on its own, spread over the computer's cores.
+    let threads = std::thread::available_parallelism().map(|t| t.get()).unwrap_or(1).max(1);
+    let per = ds.columns.len().div_ceil(threads).max(1);
+    let variables: Vec<VarProfile> = std::thread::scope(|s| {
+        let parts: Vec<_> = ds.columns.chunks(per).map(|cs| s.spawn(move || cs.iter().map(|c| profile_var(ds, c)).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|h| h.join().expect("a variable's profile does not panic")).collect()
+    });
     // Missing per row and patterns over variables that have any missing value.
     let miss_cols: Vec<usize> = ds.columns.iter().enumerate().filter(|(i, _)| variables[*i].valid < n).map(|(i, _)| i).collect();
     let mut per_row: BTreeMap<usize, usize> = BTreeMap::new();
@@ -271,17 +301,27 @@ pub fn profile(ds: &Dataset) -> FileProfile {
     let mut pats: Vec<Pattern> = patterns.into_iter().map(|(pattern, count)| Pattern { pattern, count }).collect();
     pats.sort_by(|a, b| b.count.cmp(&a.count).then(a.pattern.cmp(&b.pattern)));
     pats.truncate(20);
-    // Duplicate rows.
-    let mut seen: HashMap<String, Vec<usize>> = HashMap::new();
-    for r in 0..n {
-        let mut k = String::new();
-        for c in &ds.columns {
-            k.push_str(&key(c.data.get(r)));
-            k.push('\u{1f}');
-        }
-        seen.entry(k).or_default().push(ds.rows[r]);
+    // Duplicate rows: rows are grouped by a hash of their cells, and rows that share a hash are compared cell by cell.
+    let per_rows = n.div_ceil(threads).max(1);
+    let hashes: Vec<u64> = std::thread::scope(|s| {
+        let parts: Vec<_> = (0..n).step_by(per_rows).map(|start| s.spawn(move || (start..(start + per_rows).min(n)).map(|r| row_hash(ds, r)).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|h| h.join().expect("hashing a row does not panic")).collect()
+    });
+    let mut by_hash: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (r, h) in hashes.into_iter().enumerate() {
+        by_hash.entry(h).or_default().push(r);
     }
-    let mut duplicate_rows: Vec<Vec<usize>> = seen.into_values().filter(|v| v.len() > 1).collect();
+    let mut duplicate_rows: Vec<Vec<usize>> = Vec::new();
+    for (_, group) in by_hash.into_iter().filter(|(_, g)| g.len() > 1) {
+        let mut classes: Vec<Vec<usize>> = Vec::new();
+        for r in group {
+            match classes.iter_mut().find(|c| rows_same(ds, c[0], r)) {
+                Some(c) => c.push(r),
+                None => classes.push(vec![r]),
+            }
+        }
+        duplicate_rows.extend(classes.into_iter().filter(|c| c.len() > 1).map(|c| c.into_iter().map(|r| ds.rows[r]).collect()));
+    }
     duplicate_rows.sort();
     // Duplicate identifiers.
     let mut duplicate_ids = Vec::new();
@@ -314,6 +354,17 @@ pub fn profile(ds: &Dataset) -> FileProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_rows_are_found_by_their_values() {
+        let mut ds = Dataset { columns: vec![], rows: vec![10, 11, 12, 13, 14], lookups: Default::default() };
+        let num = ColumnData::Num(vec![0.0, -0.0, 1.0, 0.0, f64::NAN]);
+        let text = ColumnData::Text(vec![None, Some(String::new()), Some("a".into()), Some("b".into()), None]);
+        ds.columns.push(Column { var: Variable::new("v1", "x", VarType::Numeric, Origin::Source), data: num, sys_reasons: Default::default() });
+        ds.columns.push(Column { var: Variable::new("v2", "t", VarType::Text, Origin::Source), data: text, sys_reasons: Default::default() });
+        // 0 and -0 are written the same, and so are a blank and an empty text.
+        assert_eq!(profile(&ds).duplicate_rows, vec![vec![10, 11]]);
+    }
 
     #[test]
     fn quantiles_match_r_type_7() {

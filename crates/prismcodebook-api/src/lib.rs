@@ -376,13 +376,17 @@ impl Api {
 
     fn open(&mut self, folder: &Path) -> R<()> {
         let project = Project::open(folder)?;
-        let bytes = project.source_bytes()?;
-        let _ = bytes;
+        project.source_bytes()?;
         let src = project.source().clone();
-        let mut read = io::read(&project.source_path(&src), src.format, &ReadOptions::from_spec(&project.recipe.import))?;
-        read.table.lookups = std::sync::Arc::new(merge_tables(&project)?);
-        let (ds, run, _) = recipe::run(&project.recipe, &read.table, &Decisions::default());
-        self.loaded = Some(Loaded { project, raw: read.table, ds, run });
+        let read = io::read(&project.source_path(&src), src.format, &ReadOptions::from_spec(&project.recipe.import))?;
+        self.open_with(project, read.table)
+    }
+
+    /// Opens a project whose source has just been read (a new project reuses the table it was made from).
+    fn open_with(&mut self, project: Project, mut raw: RawTable) -> R<()> {
+        raw.lookups = std::sync::Arc::new(merge_tables(&project)?);
+        let (ds, run, _) = recipe::run(&project.recipe, &raw, &Decisions::default());
+        drop_later(self.loaded.replace(Loaded { project, raw, ds, run }));
         self.replay = None;
         Ok(())
     }
@@ -825,7 +829,7 @@ impl Api {
                 v
             })
             .collect();
-        Ok(json!({
+        let out = json!({
             "path": path.display().to_string(),
             "format": format,
             "delimiter": read.delimiter.map(|d| d.to_string()),
@@ -837,7 +841,10 @@ impl Api {
             "notes": read.table.notes,
             "columns": cols,
             "sample": sample,
-        }))
+        });
+        // A large table takes seconds to free, so the answer does not wait for it.
+        drop_later(read);
+        Ok(out)
     }
 
     fn project_create(&mut self, a: &Value) -> R<Value> {
@@ -873,7 +880,7 @@ impl Api {
             recipe,
         };
         project.save()?;
-        self.open(&folder)?;
+        self.open_with(project, read.table)?;
         self.state()
     }
 
@@ -1441,4 +1448,10 @@ fn adopt_args(a: &Value) -> (std::collections::BTreeMap<String, String>, Option<
 /// The name shown for a wave: its label, or "Wave n" by its place in the project.
 fn wave_label(p: &Project, s: &SourceEntry) -> String {
     s.label.clone().unwrap_or_else(|| format!("Wave {}", p.file.sources.iter().position(|x| x.id == s.id).map(|k| k + 1).unwrap_or(1)))
+}
+
+/// Frees a value on another thread: a table of a few hundred thousand rows takes seconds to free, and nothing waits
+/// for it.
+fn drop_later<T: Send + 'static>(value: T) {
+    let _ = std::thread::Builder::new().name("free".into()).spawn(move || drop(value));
 }
