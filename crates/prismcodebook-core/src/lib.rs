@@ -7,6 +7,7 @@
 //! - [`recipe`]: the versioned recipe, running and replaying it.
 //! - [`formula`]: the formula language for computed variables and flag rules.
 
+pub mod codebook;
 pub mod export;
 pub mod formula;
 pub mod identify;

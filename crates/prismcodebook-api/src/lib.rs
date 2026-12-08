@@ -208,6 +208,7 @@ impl Api {
                 Ok(json!({ "files": [p.display().to_string()] }))
             }
             "export.r" => self.export_r(Path::new(s_arg(&a, "path")?)),
+            "export.codebook" => self.export_codebook(Path::new(s_arg(&a, "path")?), opt_s(&a, "format").as_deref().unwrap_or("html")),
             "replay.start" => self.replay_start(&a),
             "replay.decide" => {
                 let d: Decisions = serde_json::from_value(a.get("decisions").cloned().unwrap_or(json!({}))).map_err(|e| ApiError::new("args", format!("the decisions could not be read: {}", e)))?;
@@ -512,6 +513,18 @@ impl Api {
         Ok(json!({ "files": [path.display().to_string()] }))
     }
 
+    /// The codebook: one entry per variable with response options, missing codes, scoring and statistics.
+    fn export_codebook(&self, path: &Path, fmt: &str) -> R<Value> {
+        let l = self.l()?;
+        let cb = prismcodebook_core::codebook::build(&l.ds, &self.provenance()?, &format!("{}: codebook", l.project.file.name));
+        match fmt {
+            "html" => write_text(path, &prismcodebook_core::codebook::html(&cb))?,
+            "docx" | "word" => write_bytes(path, &prismcodebook_core::codebook::docx(&cb, &now()))?,
+            other => return Err(ApiError::new("args", format!("`{}` is not a codebook format (html, docx)", other))),
+        }
+        Ok(json!({ "files": [path.display().to_string()] }))
+    }
+
     fn export_all(&self) -> R<Value> {
         let l = self.l()?;
         let dir = l.project.folder.join("exports");
@@ -529,6 +542,8 @@ impl Api {
         add(self.export_report(&dir.join("cleaning-report.md"), "md")?);
         add(self.export_report(&dir.join("cleaning-report.html"), "html")?);
         add(self.export_r(&dir.join("recipe.R"))?);
+        add(self.export_codebook(&dir.join("codebook.html"), "html")?);
+        add(self.export_codebook(&dir.join("codebook.docx"), "docx")?);
         let rp = dir.join("recipe.json");
         write_text(&rp, &l.project.recipe.to_json())?;
         files.push(rp.display().to_string());

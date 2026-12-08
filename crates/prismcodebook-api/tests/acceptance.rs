@@ -430,7 +430,13 @@ fn r_export_repeats_every_step() {
     assert!(!r.contains("—"));
     // Export all writes it too.
     let all = call(&mut api, "export.all", json!({}));
-    assert!(all["files"].as_array().unwrap().iter().any(|f| f.as_str().unwrap().ends_with("recipe.R")));
+    let files: Vec<String> = all["files"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect();
+    for want in ["recipe.R", "codebook.html", "codebook.docx"] {
+        assert!(files.iter().any(|f| f.ends_with(want)), "export.all writes {}", want);
+    }
+    let cb = std::fs::read_to_string(dir.path().join("study").join("exports").join("codebook.html")).unwrap();
+    assert!(cb.contains("<caption>Response options of trust_1</caption>"));
+    assert!(cb.contains("Prefer not to answer</td><td>"), "the 99 option keeps its label");
 
     // With R installed, the script must reproduce the canonical CSV's values.
     let rscript = std::env::var("PRISMCODEBOOK_RSCRIPT").ok().or_else(|| {

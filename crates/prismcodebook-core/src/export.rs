@@ -138,7 +138,7 @@ fn labels_text(ls: &[ValueLabel]) -> String {
     ls.iter().map(|l| format!("{} = {}", l.value.display(), l.label)).collect::<Vec<_>>().join("; ")
 }
 
-fn missing_text(m: &MissingDecl) -> String {
+pub(crate) fn missing_text(m: &MissingDecl) -> String {
     let mut s = describe_missing(m);
     if m.blank == BlankRule::Valid {
         if !s.is_empty() {
@@ -149,7 +149,7 @@ fn missing_text(m: &MissingDecl) -> String {
     s
 }
 
-fn scale_text(s: &ScaleInfo) -> String {
+pub(crate) fn scale_text(s: &ScaleInfo) -> String {
     let mut parts = Vec::new();
     if !s.scales.is_empty() {
         parts.push(join_and(&s.scales));
@@ -163,7 +163,7 @@ fn scale_text(s: &ScaleInfo) -> String {
     parts.join("; ")
 }
 
-fn origin_text(o: &Origin) -> String {
+pub(crate) fn origin_text(o: &Origin) -> String {
     match o {
         Origin::Source => "source".into(),
         Origin::Derived { step } => format!("step {}", step),

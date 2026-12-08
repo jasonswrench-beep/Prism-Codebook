@@ -305,6 +305,18 @@ function ExportView(props: { state: State; onMessage: (m: string) => void; onErr
           </div>
         </div>
         <div className="card">
+          <h2>Codebook</h2>
+          <p>One entry per variable with its response options and counts, missing codes, how it was made or scored, and summary statistics. Both versions have real headings and table headers for screen readers.</p>
+          <div className="row gap">
+            <button type="button" onClick={() => save('export.codebook', 'html', 'Codebook (web page)', { format: 'html' })}>
+              Web page
+            </button>
+            <button type="button" onClick={() => save('export.codebook', 'docx', 'Codebook (Word)', { format: 'docx' })}>
+              Word
+            </button>
+          </div>
+        </div>
+        <div className="card">
           <h2>Recipe</h2>
           <p>The replayable file: each step, its settings and the schema it expects. Load it with "Replay a recipe on a new file".</p>
           <p>The same steps as an R script, to reproduce the cleaning outside Prism Codebook. Keep it beside the source file.</p>
@@ -319,7 +331,7 @@ function ExportView(props: { state: State; onMessage: (m: string) => void; onErr
         </div>
         <div className="card">
           <h2>Everything</h2>
-          <p>Writes the CSV, its dictionary, the dictionary table and page, the report, the recipe and its R script into the project's exports folder.</p>
+          <p>Writes the CSV, its dictionary, the dictionary table and page, the codebook, the report, the recipe and its R script into the project's exports folder.</p>
           <button
             type="button"
             onClick={async () => {
