@@ -160,6 +160,7 @@ export function App() {
           Original preserved
         </span>
         <div className="row gap">
+          <ThemeSwitch />
           <button type="button" onClick={() => replayNew(false)} disabled={busy}>
             <Icon name="tab-replay" />
             Replay on a new wave
@@ -510,5 +511,22 @@ function ExportView(props: { state: State; onState: (s: State) => void; onMessag
         </div>
       )}
     </main>
+  );
+}
+
+// Light is the default. The choice of dark is kept on this computer for the next start.
+function ThemeSwitch() {
+  const [dark, setDark] = useState(document.documentElement.dataset.theme === 'dark');
+  function toggle() {
+    const next = !dark;
+    setDark(next);
+    if (next) document.documentElement.dataset.theme = 'dark';
+    else delete document.documentElement.dataset.theme;
+    localStorage.setItem('prismcodebook.theme', next ? 'dark' : 'light');
+  }
+  return (
+    <button type="button" aria-pressed={dark} onClick={toggle}>
+      Dark mode
+    </button>
   );
 }
