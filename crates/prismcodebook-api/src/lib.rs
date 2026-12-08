@@ -32,6 +32,12 @@
 //!   scale.apply { path, mapping, options? }                                 -> { added, notes, state }
 //!   recipe.adoptPlan { path, mapping?, steps? }                             -> { from, plan }
 //!   recipe.adopt { path, mapping?, steps? }                                 -> { from, plan, state }
+//!   waves.list {}                                                           -> { waves, recipeVersion }
+//!   waves.label { id, label }                                               -> the same as waves.list
+//!   waves.compare {}                                                        -> waves::Comparison
+//!   waves.changes { id }                                                    -> { changes }
+//!   waves.update { id }                                                     -> the same as waves.list
+//!   waves.combine { path, confirm? }                                        -> { needsConfirm, notes } or { files, rows, notes }
 //!   template.write { path }                                                 -> { files }
 //!   template.plan { path, sheet? }                                          -> template::Plan
 //!   template.apply { path, sheet? }                                         -> { added, notes, state }
@@ -58,6 +64,7 @@ use prismcodebook_core::report::{self, ReplayReport};
 use prismcodebook_core::steps::{describe_missing, StepKind};
 use prismcodebook_core::adopt;
 use prismcodebook_core::template;
+use prismcodebook_core::waves;
 use prismcodebook_core::table::{self, ImportSpec, RawTable, SourceFormat, SourceVar};
 use prismcodebook_io::{self as io, ReadOptions};
 use project::{now, write_bytes, write_text, MergeFile, Project, ProjectFile, SourceEntry, PROJECT_FORMAT};
@@ -275,6 +282,39 @@ impl Api {
                 Ok(json!({ "from": from, "plan": out.plan }))
             }
             "recipe.adopt" => self.recipe_adopt(&a),
+            "waves.list" => self.waves_list(),
+            "waves.label" => {
+                let id = s_arg(&a, "id")?.to_string();
+                let label = s_arg(&a, "label")?.trim().to_string();
+                let l = self.loaded.as_mut().ok_or_else(no_project)?;
+                if label.is_empty() {
+                    return Err(ApiError::new("args", "a wave needs a name"));
+                }
+                if l.project.file.sources.iter().any(|s| s.id != id && wave_label(&l.project, s).eq_ignore_ascii_case(&label)) {
+                    return Err(ApiError::new("args", format!("another wave is already called \"{}\"", label)));
+                }
+                let s = l.project.file.sources.iter_mut().find(|s| s.id == id).ok_or_else(|| ApiError::new("args", format!("the project has no wave {}", id)))?;
+                s.label = Some(label);
+                l.project.save()?;
+                self.waves_list()
+            }
+            "waves.compare" => {
+                let data = self.waves_data()?;
+                let waves: Vec<waves::Wave> = data.iter().map(|(id, label, ds, _)| waves::Wave { id: id.clone(), label: label.clone(), ds }).collect();
+                Ok(serde_json::to_value(waves::compare(&waves)).unwrap())
+            }
+            "waves.changes" => {
+                let id = s_arg(&a, "id")?;
+                let l = self.l()?;
+                let src = l.project.file.sources.iter().find(|s| s.id == id).ok_or_else(|| ApiError::new("args", format!("the project has no wave {}", id)))?;
+                let changes = match src.recipe_version {
+                    Some(v) if src.id != l.project.file.active_source && v != l.project.recipe.version => waves::recipe_changes(&l.project.recipe_version(v)?, &l.project.recipe, &l.ds),
+                    _ => Vec::new(),
+                };
+                Ok(json!({ "changes": changes }))
+            }
+            "waves.update" => self.waves_update(&a),
+            "waves.combine" => self.waves_combine(&a),
             "share.suggest" => {
                 let ds = &self.l()?.ds;
                 let k = a.get("k").and_then(|v| v.as_u64()).unwrap_or(share::DEFAULT_K as u64) as usize;
@@ -481,6 +521,112 @@ impl Api {
             template::from_rows(&rows).map_err(bad)?
         };
         Ok((t, file))
+    }
+
+    /// One wave's cleaned data: the active source's is the current data; another wave's is its recipe version run on
+    /// its file. Also returns the recipe version used and how the run went.
+    fn wave_run(&self, src: &SourceEntry, version: Option<u32>) -> R<(Dataset, Run, u32)> {
+        let l = self.l()?;
+        if src.id == l.project.file.active_source && version.is_none() {
+            return Ok((l.ds.clone(), l.run.clone(), l.project.recipe.version));
+        }
+        let v = version.or(src.recipe_version).unwrap_or(l.project.recipe.version);
+        let recipe = l.project.recipe_version(v)?;
+        l.project.wave_bytes(src)?;
+        let mut read = io::read(&l.project.source_path(src), src.format, &ReadOptions::from_spec(&recipe.import))?;
+        read.table.lookups = l.raw.lookups.clone();
+        let (ds, run, _) = recipe::run(&recipe, &read.table, &Decisions::default());
+        Ok((ds, run, v))
+    }
+
+    /// Every wave's cleaned data, in the order the waves were added: (id, label, data, recipe version).
+    fn waves_data(&self) -> R<Vec<(String, String, Dataset, u32)>> {
+        let l = self.l()?;
+        let mut out = Vec::new();
+        for s in &l.project.file.sources {
+            let (ds, run, v) = self.wave_run(s, None)?;
+            if let Some(step) = &run.stopped_at {
+                return Err(ApiError::new("waves", format!("{} does not run with recipe version {}: it stops at step {}", wave_label(&l.project, s), v, step)));
+            }
+            out.push((s.id.clone(), wave_label(&l.project, s), ds, v));
+        }
+        Ok(out)
+    }
+
+    fn waves_list(&self) -> R<Value> {
+        let l = self.l()?;
+        let mut out = Vec::new();
+        for s in &l.project.file.sources {
+            let active = s.id == l.project.file.active_source;
+            let (rows, stopped, v) = match self.wave_run(s, None) {
+                Ok((ds, run, v)) => (Some(ds.n_rows()), run.stopped_at, Some(v)),
+                Err(e) => (None, Some(e.message), None),
+            };
+            out.push(json!({
+                "id": s.id,
+                "label": wave_label(&l.project, s),
+                "file": s.file.rsplit('/').next().unwrap_or(&s.file),
+                "sha256": s.sha256,
+                "imported": s.imported,
+                "active": active,
+                "recipeVersion": v,
+                "current": active || v == Some(l.project.recipe.version),
+                "rows": rows,
+                "stoppedAt": stopped,
+            }));
+        }
+        Ok(json!({ "waves": out, "recipeVersion": l.project.recipe.version }))
+    }
+
+    /// Cleans a wave with the current recipe from now on. Refused when the current recipe does not run on it.
+    fn waves_update(&mut self, a: &Value) -> R<Value> {
+        let id = s_arg(a, "id")?.to_string();
+        let (src, current) = {
+            let l = self.l()?;
+            let s = l.project.file.sources.iter().find(|s| s.id == id).cloned().ok_or_else(|| ApiError::new("args", format!("the project has no wave {}", id)))?;
+            (s, l.project.recipe.version)
+        };
+        let label = wave_label(&self.l()?.project, &src);
+        let (_, run, _) = self.wave_run(&src, Some(current))?;
+        if let Some(step) = run.stopped_at {
+            let why = run
+                .steps
+                .iter()
+                .find(|s| s.step == step)
+                .map(|s| match &s.result {
+                    recipe::StepResult::Stopped { diffs } => diffs.iter().map(|d| format!("{}: expected {}, found {}", d.what, d.expected, d.found)).collect::<Vec<_>>().join("; "),
+                    recipe::StepResult::Failed { error } => error.clone(),
+                    _ => String::new(),
+                })
+                .unwrap_or_default();
+            return Err(ApiError::new("waves", format!("{} keeps recipe version {}: the current recipe stops at step {} ({})", label, src.recipe_version.unwrap_or(current), step, why)));
+        }
+        let l = self.loaded.as_mut().ok_or_else(no_project)?;
+        if let Some(s) = l.project.file.sources.iter_mut().find(|s| s.id == id) {
+            s.recipe_version = Some(current);
+        }
+        l.project.save()?;
+        self.waves_list()
+    }
+
+    /// Writes every wave stacked into one canonical CSV with a `wave` variable, and its dictionary beside it. What the
+    /// person should know (variables some waves lack, descriptions that differ) is returned first, and the files are
+    /// written only with `confirm`.
+    fn waves_combine(&mut self, a: &Value) -> R<Value> {
+        let path = PathBuf::from(s_arg(a, "path")?);
+        let data = self.waves_data()?;
+        let waves: Vec<waves::Wave> = data.iter().map(|(id, label, ds, _)| waves::Wave { id: id.clone(), label: label.clone(), ds }).collect();
+        let (all, notes) = waves::combine(&waves);
+        if !notes.is_empty() && !a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return Ok(json!({ "needsConfirm": true, "notes": notes }));
+        }
+        write_text(&path, &export::canonical_csv(&all))?;
+        let l = self.l()?;
+        let used: Vec<String> = data.iter().map(|(_, label, _, v)| format!("{} (recipe version {})", label, v)).collect();
+        let prov = Provenance { source_file: format!("{} combined: {}", l.project.file.name, used.join(", ")), source_sha256: String::new(), source_bytes: 0, imported: now(), recipe_version: l.project.recipe.version };
+        let side = sidecar(&path);
+        write_text(&side, &export::dictionary_json(&export::dictionary(&all, &prov)))?;
+        Ok(json!({ "files": [path.display().to_string(), side.display().to_string()], "rows": all.n_rows(), "notes": notes }))
     }
 
     /// Adds the steps of another recipe that can run here, as one new recipe version.
@@ -1100,6 +1246,14 @@ impl Api {
             Project { folder: folder.clone(), file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![], active_source: String::new(), merge_files: vec![], pdf_font: None }, recipe: updated.clone() }
         };
         let id = format!("src{}", project.file.sources.len() + 1);
+        // The wave that was active keeps the recipe version that cleaned it, so later changes made for the new wave do
+        // not change its data unless the person chooses to bring it up to date.
+        let active = project.file.active_source.clone();
+        if let Some(prev) = project.file.sources.iter_mut().find(|s| s.id == active) {
+            if prev.recipe_version.is_none() {
+                prev.recipe_version = Some(rep.recipe_version_in);
+            }
+        }
         let (entry, _): (SourceEntry, _) = Project::store_source(&folder, &path, &id, format, &ts)?;
         rep.source_sha256 = entry.sha256.clone();
         project.file.sources.push(entry);
@@ -1282,4 +1436,9 @@ fn adopt_args(a: &Value) -> (std::collections::BTreeMap<String, String>, Option<
         .unwrap_or_default();
     let chosen = a.get("steps").and_then(|s| s.as_array()).map(|s| s.iter().filter_map(|x| x.as_str().map(|x| x.to_string())).collect());
     (mapping, chosen)
+}
+
+/// The name shown for a wave: its label, or "Wave n" by its place in the project.
+fn wave_label(p: &Project, s: &SourceEntry) -> String {
+    s.label.clone().unwrap_or_else(|| format!("Wave {}", p.file.sources.iter().position(|x| x.id == s.id).map(|k| k + 1).unwrap_or(1)))
 }

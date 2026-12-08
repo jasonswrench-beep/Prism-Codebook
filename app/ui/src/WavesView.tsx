@@ -1,0 +1,328 @@
+// Multiple waves in one project: each wave's file, the recipe version that cleans it, the waves side by side by
+// variable, and one combined file with a wave variable.
+
+import { useEffect, useState } from 'react';
+import { call, errorText, pickSave } from './bridge';
+import { Inline } from './Inline';
+import type { State } from './types';
+import { fmt, shortDate } from './util';
+
+interface WaveInfo {
+  id: string;
+  label: string;
+  file: string;
+  imported: string;
+  active: boolean;
+  recipeVersion: number | null;
+  current: boolean;
+  rows: number | null;
+  stoppedAt: string | null;
+}
+
+interface Share {
+  value: string;
+  label: string | null;
+  count: number;
+  percent: number;
+}
+
+interface Cell {
+  name: string;
+  type: string;
+  rows: number;
+  valid: number;
+  declaredMissing: number;
+  systemMissing: number;
+  mean?: number;
+  sd?: number;
+  min?: number;
+  max?: number;
+  shares: Share[];
+}
+
+interface Comparison {
+  waves: { id: string; label: string; rows: number; variables: number }[];
+  variables: { id: string; name: string; label: string; waves: (Cell | null)[]; differences: string[] }[];
+}
+
+export function WavesView(props: { state: State; onMessage: (m: string) => void }) {
+  const [waves, setWaves] = useState<WaveInfo[] | null>(null);
+  const [version, setVersion] = useState(0);
+  const [cmp, setCmp] = useState<Comparison | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [changes, setChanges] = useState<{ id: string; list: string[] } | null>(null);
+  const [notes, setNotes] = useState<{ path: string; notes: string[] } | null>(null);
+  const [only, setOnly] = useState(false);
+
+  const load = async () => {
+    try {
+      const w = await call<{ waves: WaveInfo[]; recipeVersion: number }>('waves.list');
+      setWaves(w.waves);
+      setVersion(w.recipeVersion);
+      setError(null);
+      if (w.waves.length > 1) setCmp(await call<Comparison>('waves.compare'));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.state]);
+
+  const combine = async (path: string, confirm: boolean) => {
+    try {
+      const r = await call<{ needsConfirm?: boolean; notes: string[]; files?: string[]; rows?: number }>('waves.combine', { path, confirm });
+      if (r.needsConfirm) {
+        setNotes({ path, notes: r.notes });
+        return;
+      }
+      setNotes(null);
+      props.onMessage(`Wrote ${r.rows} rows from every wave: ${(r.files ?? []).join(', ')}`);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const rows = cmp ? cmp.variables.filter((v) => !only || v.differences.length > 0) : [];
+  return (
+    <main className="pad" aria-labelledby="wv-title">
+      <h1 id="wv-title">Waves</h1>
+      <p className="muted">
+        Each wave is a file replayed into this project. A wave keeps the recipe version that cleaned it, so a change made for a later wave does not change an
+        earlier one until you bring it up to date. Variables are matched across waves by their IDs, whatever their names.
+      </p>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {waves && (
+        <table className="compact">
+          <caption>Waves in this project</caption>
+          <thead>
+            <tr>
+              <th scope="col">Wave</th>
+              <th scope="col">File</th>
+              <th scope="col">Added</th>
+              <th scope="col">Rows</th>
+              <th scope="col">Cleaned with</th>
+            </tr>
+          </thead>
+          <tbody>
+            {waves.map((w) => (
+              <tr key={w.id}>
+                <th scope="row">
+                  <WaveName w={w} onDone={load} onError={setError} />
+                </th>
+                <td className="mono">{w.file}</td>
+                <td>{shortDate(w.imported)}</td>
+                <td>{w.rows ?? ''}</td>
+                <td>
+                  {w.stoppedAt ? (
+                    <span className="warn">{w.stoppedAt}</span>
+                  ) : w.active ? (
+                    'the current recipe (active wave)'
+                  ) : w.current ? (
+                    `recipe version ${w.recipeVersion}, the current one`
+                  ) : (
+                    <>
+                      recipe version {w.recipeVersion}{' '}
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={async () => {
+                          try {
+                            const r = await call<{ changes: string[] }>('waves.changes', { id: w.id });
+                            setChanges({ id: w.id, list: r.changes });
+                          } catch (e) {
+                            setError(errorText(e));
+                          }
+                        }}
+                      >
+                        What changed since?
+                      </button>
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {changes && waves && (
+        <section aria-labelledby="wv-ch" className="scalelink">
+          <h2 id="wv-ch">
+            Since {waves.find((w) => w.id === changes.id)?.label} was cleaned (recipe version {waves.find((w) => w.id === changes.id)?.recipeVersion}, now {version})
+          </h2>
+          {changes.list.length === 0 ? (
+            <p>The recipe has not changed in a way that affects this wave.</p>
+          ) : (
+            <ul>
+              {changes.list.map((c) => (
+                <li key={c}>
+                  <Inline text={c} />
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="muted small">Bringing the wave up to date cleans it with the current recipe from now on. Check that each change suits this wave's file first.</p>
+          <div className="row gap">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const r = await call<{ waves: WaveInfo[] }>('waves.update', { id: changes.id });
+                  setWaves(r.waves);
+                  setChanges(null);
+                  await load();
+                } catch (e) {
+                  setError(errorText(e));
+                }
+              }}
+            >
+              Clean it with the current recipe
+            </button>
+            <button type="button" className="link" onClick={() => setChanges(null)}>
+              Keep version {waves.find((w) => w.id === changes.id)?.recipeVersion}
+            </button>
+          </div>
+        </section>
+      )}
+      {waves && waves.length < 2 && <p>This project has one wave. Replay the recipe on the next wave's file (Replay on a new wave) to add another.</p>}
+      {waves && waves.length > 1 && (
+        <>
+          <h2>One file with every wave</h2>
+          <p className="muted">The waves stacked into one canonical CSV, with a variable saying which wave each row is from, and its dictionary beside it.</p>
+          {notes ? (
+            <div className="scalelink">
+              <p>Before writing, note:</p>
+              <ul>
+                {notes.notes.map((n) => (
+                  <li key={n}>
+                    <Inline text={n} />
+                  </li>
+                ))}
+              </ul>
+              <div className="row gap">
+                <button type="button" onClick={() => combine(notes.path, true)}>
+                  Write it
+                </button>
+                <button type="button" className="link" onClick={() => setNotes(null)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={async () => {
+                const p = await pickSave('Save every wave in one file', `${props.state.name}-all-waves.csv`, ['csv'], 'CSV');
+                if (p) await combine(p, false);
+              }}
+            >
+              Write one file with every wave…
+            </button>
+          )}
+        </>
+      )}
+      {cmp && (
+        <>
+          <h2>The waves side by side</h2>
+          <label>
+            <input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> Only variables that differ between waves
+          </label>
+          <table className="compact waves">
+            <caption>
+              {rows.length} variables. For each wave: valid values, declared missing and system missing; the mean and standard deviation of numbers; and the share
+              of each value for variables with value labels or few values.
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Variable</th>
+                {cmp.waves.map((w) => (
+                  <th scope="col" key={w.id}>
+                    {w.label} ({w.rows} rows)
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((v) => (
+                <tr key={v.id}>
+                  <th scope="row">
+                    <span className="mono">{v.name}</span> <span className="muted">{v.id}</span>
+                    {v.label && <div className="muted">{v.label}</div>}
+                    {v.differences.map((d) => (
+                      <div key={d} className="warn">
+                        <Inline text={d} />
+                      </div>
+                    ))}
+                  </th>
+                  {v.waves.map((c, k) => (
+                    <td key={k}>{c ? <CellView c={c} /> : <span className="muted">not in this wave</span>}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </main>
+  );
+}
+
+function CellView({ c }: { c: Cell }) {
+  return (
+    <>
+      <div>
+        {c.valid} valid, {c.declaredMissing} declared missing, {c.systemMissing} system missing
+      </div>
+      {c.mean !== undefined && (
+        <div>
+          mean {fmt(c.mean)}
+          {c.sd !== undefined && `, SD ${fmt(c.sd)}`}, {fmt(c.min)} to {fmt(c.max)}
+        </div>
+      )}
+      {c.shares.length > 0 && <div className="muted">{c.shares.map((s) => `${s.label ? `${s.value} ${s.label}` : s.value}: ${s.percent.toFixed(1)}%`).join('; ')}</div>}
+    </>
+  );
+}
+
+function WaveName(props: { w: WaveInfo; onDone: () => void; onError: (e: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [label, setLabel] = useState(props.w.label);
+  if (!editing) {
+    return (
+      <>
+        {props.w.label}{' '}
+        <button type="button" className="link small" onClick={() => setEditing(true)} aria-label={`Rename ${props.w.label}`}>
+          Rename
+        </button>
+      </>
+    );
+  }
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        try {
+          await call('waves.label', { id: props.w.id, label });
+          setEditing(false);
+          props.onDone();
+        } catch (err) {
+          props.onError(errorText(err));
+        }
+      }}
+    >
+      <label>
+        <span className="sr-only">Name of the wave</span>
+        <input value={label} onChange={(e) => setLabel(e.target.value)} autoFocus />
+      </label>{' '}
+      <button type="submit">Save</button>{' '}
+      <button type="button" className="link" onClick={() => setEditing(false)}>
+        Cancel
+      </button>
+    </form>
+  );
+}

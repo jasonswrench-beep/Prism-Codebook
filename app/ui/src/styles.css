@@ -680,3 +680,9 @@ ol.plain > li,
 ul.plain > li {
   margin-bottom: 0.6rem;
 }
+
+table.waves th,
+table.waves td {
+  vertical-align: top;
+  max-width: 22rem;
+}

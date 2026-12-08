@@ -3,7 +3,8 @@
 //! ```text
 //! <project>/
 //!   project.json               name, sources with their hashes, the active source
-//!   source/<file>              each source file and each file to merge, stored read-only and never changed
+//!   source/<file>              each source file (one per wave) and each file to merge, stored read-only and never
+//!                              changed
 //!   recipe.json                the current recipe
 //!   recipe-versions/           every recipe version (recipe-v0001.json, ...)
 //!   replays/                   one report per replay (Markdown and JSON)
@@ -29,6 +30,13 @@ pub struct SourceEntry {
     pub bytes: u64,
     pub imported: String,
     pub format: SourceFormat,
+    /// For a wave: the name shown for it ("Wave 1" when not given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// For a wave other than the active one: the recipe version that cleans it. The active source follows the current
+    /// recipe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe_version: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -99,6 +107,26 @@ impl Project {
 
     pub fn source_path(&self, s: &SourceEntry) -> PathBuf {
         self.folder.join(s.file.replace('/', std::path::MAIN_SEPARATOR_STR))
+    }
+
+    /// Reads a source, checking that its bytes still match the stored hash.
+    pub fn wave_bytes(&self, s: &SourceEntry) -> Result<Vec<u8>, String> {
+        let p = self.source_path(s);
+        let b = std::fs::read(&p).map_err(|e| format!("the stored source {} could not be read: {}", p.display(), e))?;
+        if sha256_hex(&b) != s.sha256 {
+            return Err(format!("the stored source {} no longer matches its hash: it was changed outside Prism Codebook. Restore it from the original file ({}) to go on.", s.file, s.original_path));
+        }
+        Ok(b)
+    }
+
+    /// A stored recipe version.
+    pub fn recipe_version(&self, v: u32) -> Result<Recipe, String> {
+        if v == self.recipe.version {
+            return Ok(self.recipe.clone());
+        }
+        let p = self.folder.join("recipe-versions").join(format!("recipe-v{:04}.json", v));
+        let t = std::fs::read_to_string(&p).map_err(|e| format!("recipe version {} could not be read ({}): {}", v, p.display(), e))?;
+        Recipe::from_json(&t)
     }
 
     /// Reads the active source, checking that its bytes still match the stored hash.
@@ -179,6 +207,8 @@ impl Project {
             bytes: bytes.len() as u64,
             imported: now.to_string(),
             format,
+            label: None,
+            recipe_version: None,
         };
         Ok((entry, bytes))
     }

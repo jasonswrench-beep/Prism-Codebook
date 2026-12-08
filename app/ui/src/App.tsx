@@ -1,5 +1,5 @@
-// Prism Codebook: the start screen, the import flow and the project workspace (Data, Recipe, Profile, Export, and
-// Replay while one is in progress).
+// Prism Codebook: the start screen, the import flow and the project workspace (Data, Recipe, Profile, Waves, Export,
+// Share, and Replay while one is in progress).
 
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -11,10 +11,11 @@ import { ProfileView } from './ProfileView';
 import { RecipeView } from './RecipeView';
 import { ReplayView } from './ReplayView';
 import { ShareView } from './ShareView';
+import { WavesView } from './WavesView';
 import type { ImportPreview, ReplayState, State } from './types';
 import icon from './assets/icon.svg';
 
-type Tab = 'data' | 'recipe' | 'profile' | 'export' | 'share' | 'replay';
+type Tab = 'data' | 'recipe' | 'profile' | 'waves' | 'export' | 'share' | 'replay';
 const DATA_EXT = ['csv', 'txt', 'tsv', 'xlsx', 'xls', 'xlsm', 'ods', 'sav', 'zsav', 'dta'];
 
 export function App() {
@@ -127,6 +128,7 @@ export function App() {
     { id: 'data', label: 'Data' },
     { id: 'recipe', label: `Recipe (${state.recipe.steps.length})` },
     { id: 'profile', label: 'Profile' },
+    { id: 'waves', label: `Waves (${state.sources.length})` },
     { id: 'export', label: 'Export' },
     { id: 'share', label: 'Share' },
     ...(replay ? [{ id: 'replay' as Tab, label: 'Replay' }] : []),
@@ -159,6 +161,7 @@ export function App() {
         {tab === 'data' && <DataView state={state} onState={onState} />}
         {tab === 'recipe' && <RecipeView state={state} onState={onState} />}
         {tab === 'profile' && <ProfileView state={state} />}
+        {tab === 'waves' && <WavesView state={state} onMessage={setMessage} />}
         {tab === 'export' && <ExportView state={state} onState={setState} onMessage={setMessage} onError={setError} />}
         {tab === 'share' && <ShareView state={state} onMessage={setMessage} />}
         {tab === 'replay' && replay && (

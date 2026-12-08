@@ -1041,3 +1041,76 @@ fn steps_from_another_project_are_matched_by_original_name_and_never_guessed() {
     let e = c.call("recipe.adopt", json!({ "path": other, "steps": ["s99"] })).unwrap_err();
     assert!(e.message.contains("none of the chosen steps"), "{}", e.message);
 }
+
+#[test]
+fn every_wave_keeps_the_recipe_version_that_cleaned_it_and_the_waves_combine() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    let v_in = state["recipe"]["version"].as_u64().unwrap();
+    let first = dir.path().join("wave1-clean.csv");
+    call(&mut api, "export.csv", json!({ "path": first }));
+    let wave1 = read_csv(&first);
+
+    // Wave 2 asks trust_2 on a 1 to 7 scale, so the reversal is skipped from now on.
+    let reverse = state["recipe"]["steps"].as_array().unwrap().iter().find(|s| s["title"] == "Reverse code").unwrap()["id"].as_str().unwrap().to_string();
+    call(&mut api, "replay.start", json!({ "path": fixture("wave2_scale7.csv") }));
+    call(&mut api, "replay.decide", json!({ "decisions": { "skips": [{ "step": reverse, "reason": "asked on a 1 to 7 scale" }] } }));
+    call(&mut api, "replay.accept", json!({}));
+
+    let w = call(&mut api, "waves.list", json!({}));
+    let list = w["waves"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["label"], "Wave 1");
+    assert_eq!(list[0]["recipeVersion"].as_u64().unwrap(), v_in, "wave 1 keeps the version that cleaned it");
+    assert_eq!(list[0]["current"], false);
+    assert_eq!(list[1]["active"], true);
+    assert_eq!(list[1]["current"], true);
+    assert_eq!(list[0]["rows"], 200);
+
+    // What changed since wave 1's version is listed before it is brought up to date.
+    let ch = call(&mut api, "waves.changes", json!({ "id": "src1" }));
+    assert!(ch["changes"].as_array().unwrap().iter().any(|c| c.as_str().unwrap().starts_with(&format!("Step {} is now skipped (asked on a 1 to 7 scale)", reverse))), "{}", ch);
+
+    // Names are the person's to choose, and unique.
+    call(&mut api, "waves.label", json!({ "id": "src1", "label": "Spring 2026" }));
+    assert!(api.call("waves.label", json!({ "id": "src2", "label": "spring 2026" })).is_err());
+
+    // The waves side by side, by variable ID.
+    let c = call(&mut api, "waves.compare", json!({}));
+    assert_eq!(c["waves"][0]["label"], "Spring 2026");
+    let t2 = c["variables"].as_array().unwrap().iter().find(|v| v["name"] == "trust_2").unwrap();
+    assert_eq!(t2["waves"].as_array().unwrap().len(), 2);
+    assert!(t2["waves"][1]["shares"].as_array().unwrap().iter().any(|s| s["value"] == "7"), "{}", t2);
+
+    // The combined file: wave 1's rows are as wave 1 was cleaned (trust_2 reversed), wave 2's as the current recipe.
+    let out_path = dir.path().join("all-waves.csv");
+    let out = call(&mut api, "waves.combine", json!({ "path": out_path }));
+    let out = if out["needsConfirm"] == true { call(&mut api, "waves.combine", json!({ "path": out_path, "confirm": true })) } else { out };
+    let all = read_csv(&out_path);
+    assert_eq!(all[0][0], "wave");
+    let n2 = out["rows"].as_u64().unwrap() as usize - 200;
+    let wave_col = column(&all, "wave");
+    assert_eq!(wave_col.iter().filter(|w| *w == "Spring 2026").count(), 200);
+    assert_eq!(wave_col.iter().filter(|w| *w == "Wave 2").count(), n2);
+    for name in ["RespondentID", "trust_2", "trust", "satisfaction", "speeder"] {
+        assert_eq!(&column(&all, name)[..200], &column(&wave1, name)[..], "{}", name);
+    }
+    let src2 = read_csv(Path::new(&fixture("wave2_scale7.csv")));
+    assert_eq!(&column(&all, "trust_2")[200..], &column(&src2, "trust_2")[..], "wave 2 is not reversed");
+    let dict: Value = serde_json::from_str(&std::fs::read_to_string(out["files"][1].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(dict["variables"][0]["name"], "wave");
+
+    // Brought up to date, wave 1 follows the current recipe: its trust_2 is no longer reversed.
+    let w = call(&mut api, "waves.update", json!({ "id": "src1" }));
+    assert_eq!(w["waves"][0]["current"], true);
+    call(&mut api, "waves.combine", json!({ "path": out_path, "confirm": true }));
+    let all = read_csv(&out_path);
+    let src1 = read_csv(Path::new(&fixture("wave1.csv")));
+    assert_eq!(&column(&all, "trust_2")[..200], &column(&src1, "trust_2")[..]);
+    // The project remembers it.
+    let mut again = Api::new();
+    call(&mut again, "project.open", json!({ "folder": dir.path().join("study") }));
+    let w = call(&mut again, "waves.list", json!({}));
+    assert_eq!(w["waves"][0]["label"], "Spring 2026");
+    assert_eq!(w["waves"][0]["current"], true);
+}

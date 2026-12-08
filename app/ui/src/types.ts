@@ -111,6 +111,8 @@ export interface SourceEntry {
   bytes: number;
   imported: string;
   format: string;
+  label?: string;
+  recipeVersion?: number;
 }
 
 export interface State {

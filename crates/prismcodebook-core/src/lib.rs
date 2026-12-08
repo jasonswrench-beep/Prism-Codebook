@@ -24,5 +24,6 @@ pub mod reshape;
 pub mod steps;
 pub mod table;
 pub mod template;
+pub mod waves;
 
 pub use model::*;
