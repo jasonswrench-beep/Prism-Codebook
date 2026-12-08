@@ -10,3 +10,4 @@
 !tests/fixtures/**/*.sav
 !tests/fixtures/**/*.xlsx
 /.claude/
+*.tsbuildinfo
