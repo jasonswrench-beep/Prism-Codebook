@@ -20,6 +20,12 @@ pub struct RawColumn {
     pub scale: ScaleInfo,
     /// The file itself declares these values dates (SPSS date formats, spreadsheet date cells), already ISO text.
     pub date: bool,
+    /// Reasons for system-missing cells, by row index, when the file records one (a Stata extended missing value
+    /// such as `.a (Refused)`). Carried into [`Column::sys_reasons`].
+    pub sys_reasons: BTreeMap<usize, String>,
+    /// Declared missing codes the file stored as Stata extended missing values and the reader put back: the
+    /// letter (`a` for `.a`) and the code (99). The R export restores them the same way.
+    pub extended_codes: Vec<(char, f64)>,
 }
 
 impl RawColumn {
@@ -34,6 +40,8 @@ impl RawColumn {
             decimals: None,
             scale: ScaleInfo::default(),
             date: false,
+            sys_reasons: BTreeMap::new(),
+            extended_codes: Vec::new(),
         }
     }
 }
@@ -52,6 +60,7 @@ pub enum SourceFormat {
     Csv,
     Excel,
     Spss,
+    Stata,
     PrismSurvey,
 }
 
@@ -531,7 +540,10 @@ pub fn build_dataset(raw: &RawTable, spec: &ImportSpec, extra_mappings: &[(Strin
             }
             (None, None) => unreachable!(),
         };
-        let (data, found_type, bad, reasons) = converted[k].take().expect("converted once");
+        let (data, found_type, bad, converted_reasons) = converted[k].take().expect("converted once");
+        // Reasons the file gave, then those the conversion found.
+        let mut reasons = rc.sys_reasons.clone();
+        reasons.extend(converted_reasons);
         if found_type != want {
             report.type_changes.push(TypeChange { id: id.clone(), column: rc.name.clone(), expected: want, found: found_type, examples: bad });
         }

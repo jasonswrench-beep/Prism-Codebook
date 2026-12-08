@@ -6,13 +6,13 @@ Everything runs on your computer. Nothing is sent anywhere.
 
 ## What it does
 
-- **Imports** CSV (any common separator and encoding, including exports with a name row, a question-text row and an import-ID row), Excel workbooks and SPSS `.sav` and `.zsav` files.
+- **Imports** CSV (any common separator and encoding, including exports with a name row, a question-text row and an import-ID row), Excel workbooks, SPSS `.sav` and `.zsav` files, and Stata `.dta` files (formats 113 to 115 and 117 to 119).
 - **Keeps the original.** The source file is copied into the project, made read-only and identified by its SHA-256. Every change is a step in the recipe; nothing is deleted silently (rows are flagged first and excluded in a separate step).
 - **Documents every variable**: ID, original name, name, label, type, measurement level, value labels, missing codes and their meanings, scale membership, notes, and a plain-language account of what was done to it.
 - **Steps**: set missing values, rename, relabel, value labels, measurement level, scale membership, convert between text and numbers, recode, reverse code, scale scores with a minimum number of answered items, computed variables, standardizing and centering, flagging rows by rule, excluding flagged rows, and splitting multiple-response answers. Each step can be previewed before it is applied.
 - **Links Prism Survey scales.** A `.pscale` file saved by Prism Survey brings its response labels, scale and subscale membership, reversed items and scoring into the recipe as ordinary steps, after the person checks which column holds each item.
 - **Profiles** the data: counts, frequencies and summary statistics for each variable, missing values by variable and by respondent, missingness patterns, values outside the declared options, identical rows and repeated identifiers.
-- **Exports** a canonical CSV (the same source and recipe always give the same bytes) with a sidecar dictionary, SPSS and Excel files (after listing anything the format cannot hold), the dictionary as JSON, CSV or an accessible web page, a cleaning report for a methods appendix, a codebook (web page, Word and tagged PDF), the recipe and an R script that repeats it.
+- **Exports** a canonical CSV (the same source and recipe always give the same bytes) with a sidecar dictionary, SPSS, Stata and Excel files (after listing anything the format cannot hold), the dictionary as JSON, CSV or an accessible web page, a cleaning report for a methods appendix, a codebook (web page, Word and tagged PDF), the recipe and an R script that repeats it.
 - **Replays** the recipe on a new wave. A step whose inputs changed (a column missing or renamed, a type changed, a response scale that is no longer the same) stops the replay and says why. Each decision is recorded in a new recipe version.
 
 ## Using it
@@ -35,12 +35,12 @@ prismcodebook replay --recipe recipe.json --source wave2.csv --out wave2-project
 | Folder | Contents |
 |---|---|
 | `crates/prismcodebook-core` | The data model, steps, recipe and replay, profiles, exports and reports |
-| `crates/prismcodebook-io` | CSV, Excel and SPSS readers and writers |
+| `crates/prismcodebook-io` | CSV, Excel, SPSS and Stata readers and writers |
 | `crates/prismcodebook-api` | The command layer the window and the tests share, and project folders ([docs/API.md](docs/API.md)) |
 | `crates/prismcodebook-cli` | The `prismcodebook` command-line tool |
 | `app/ui` | The interface (React and TypeScript) |
 | `app/src-tauri` | The desktop window |
-| `tests/fixtures` | Synthetic test files, written by `tools/make_fixtures.py`. No real study data is ever committed. |
+| `tests/fixtures` | Synthetic test files, written by `tools/make_fixtures.py` (and the Stata files by `tools/make_stata_fixtures.do`). No real study data is ever committed. |
 | `docs` | [Decisions made while building](docs/DECISIONS.md) and the command reference |
 
 ## Licence

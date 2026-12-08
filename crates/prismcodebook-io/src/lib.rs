@@ -1,8 +1,10 @@
 //! File formats for Prism Codebook: readers that turn a file into a raw table, and writers for the clean dataset.
+//! CSV, Excel, SPSS and Stata are read; SPSS, Excel and Stata are written.
 
 pub mod csv;
 pub mod excel;
 pub mod spss;
+pub mod stata;
 pub mod xlsx;
 
 use prismcodebook_core::table::{ImportSpec, RawTable, SourceFormat};
@@ -41,16 +43,18 @@ pub fn detect_format(path: &Path) -> Result<SourceFormat, String> {
         "csv" | "txt" | "tsv" | "tab" | "dat" => Ok(SourceFormat::Csv),
         "xlsx" | "xlsm" | "xls" | "xlsb" | "ods" => Ok(SourceFormat::Excel),
         "sav" | "zsav" => Ok(SourceFormat::Spss),
-        "dta" => Err("Stata files are planned for a later release; save the file as CSV or SPSS for now".into()),
+        "dta" => Ok(SourceFormat::Stata),
         _ => {
             // Look inside.
-            let mut head = [0u8; 4];
+            let mut head = [0u8; 11];
             use std::io::Read as _;
             if let Ok(mut f) = std::fs::File::open(path) {
                 let _ = f.read(&mut head);
             }
-            if &head == b"$FL2" || &head == b"$FL3" {
+            if head.starts_with(b"$FL2") || head.starts_with(b"$FL3") {
                 Ok(SourceFormat::Spss)
+            } else if &head == b"<stata_dta>" || (matches!(head[0], 113..=115) && matches!(head[1], 1 | 2) && head[2] == 1) {
+                Ok(SourceFormat::Stata)
             } else if head.starts_with(b"PK") {
                 Ok(SourceFormat::Excel)
             } else {
@@ -75,6 +79,7 @@ pub fn read(path: &Path, format: SourceFormat, opts: &ReadOptions) -> Result<Rea
             Ok(Read { table, format, delimiter: None, encoding: None, sheet: Some(sheet), sheets, multi_header: false })
         }
         SourceFormat::Spss => Ok(Read { table: spss::read(path)?, format, delimiter: None, encoding: None, sheet: None, sheets: vec![], multi_header: false }),
+        SourceFormat::Stata => Ok(Read { table: stata::read(path)?, format, delimiter: None, encoding: None, sheet: None, sheets: vec![], multi_header: false }),
         SourceFormat::PrismSurvey => Err("Prism Survey exports arrive in a later build".into()),
     }
 }

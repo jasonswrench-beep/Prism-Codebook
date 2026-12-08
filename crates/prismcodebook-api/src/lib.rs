@@ -18,8 +18,9 @@
 //!   export.dictionary { path, format: json|csv|html }                       -> { files }
 //!   export.report { path, format: md|html }                                 -> { files }
 //!   export.spss { path, confirm? }                                          -> { files } or { needsConfirm, losses }
+//!   export.stata { path, confirm? }                                         -> { files } or { needsConfirm, losses }
 //!   export.xlsx { path, confirm? }                                          -> { files } or { needsConfirm, losses }
-//!   export.lossCheck { format: csv-plain|spss|xlsx }                        -> { losses }
+//!   export.lossCheck { format: csv-plain|spss|stata|xlsx }                  -> { losses }
 //!   export.all                                                              -> { files, warnings }
 //!   replay.start { path, recipePath? }                                      -> ReplayState
 //!   replay.decide { decisions }                                             -> ReplayState
@@ -193,11 +194,13 @@ impl Api {
             "export.dictionary" => self.export_dictionary(Path::new(s_arg(&a, "path")?), opt_s(&a, "format").as_deref().unwrap_or("json")),
             "export.report" => self.export_report(Path::new(s_arg(&a, "path")?), opt_s(&a, "format").as_deref().unwrap_or("html")),
             "export.spss" => self.export_spss(Path::new(s_arg(&a, "path")?), a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false)),
+            "export.stata" => self.export_stata(Path::new(s_arg(&a, "path")?), a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false)),
             "export.xlsx" => self.export_xlsx(Path::new(s_arg(&a, "path")?), a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false)),
             "export.lossCheck" => {
                 let l = self.l()?;
                 let losses = match s_arg(&a, "format")? {
                     "spss" => io::spss::write(&l.ds, "", ("", "")).losses,
+                    "stata" => stata_warnings(&io::stata::write(&l.ds, &l.project.file.name, "")),
                     "xlsx" => io::xlsx::write(&l.ds, &self.provenance()?)?.losses,
                     "csv-plain" => plain_csv_losses(&l.ds),
                     _ => vec![],
@@ -592,6 +595,19 @@ impl Api {
         Ok(json!({ "files": [path.display().to_string(), side.display().to_string()], "losses": warn }))
     }
 
+    fn export_stata(&self, path: &Path, confirm: bool) -> R<Value> {
+        let l = self.l()?;
+        let out = io::stata::write(&l.ds, &l.project.file.name, &stata_stamp(&now()));
+        let warn = stata_warnings(&out);
+        if !warn.is_empty() && !confirm {
+            return Ok(json!({ "needsConfirm": true, "losses": warn }));
+        }
+        write_bytes(path, &out.bytes)?;
+        let side = sidecar(path);
+        write_text(&side, &export::dictionary_json(&export::dictionary(&l.ds, &self.provenance()?)))?;
+        Ok(json!({ "files": [path.display().to_string(), side.display().to_string()], "losses": warn }))
+    }
+
     fn export_xlsx(&self, path: &Path, confirm: bool) -> R<Value> {
         let out = io::xlsx::write(&self.l()?.ds, &self.provenance()?)?;
         if !out.losses.is_empty() && !confirm {
@@ -807,6 +823,27 @@ fn plain_csv_losses(ds: &Dataset) -> Vec<String> {
         out.push("Blank cells cannot show whether they are system missing or a valid empty answer.".into());
     }
     out
+}
+
+/// What a Stata file loses, with the names changed to meet Stata's rules.
+fn stata_warnings(out: &io::stata::StataWrite) -> Vec<String> {
+    let mut warn = out.losses.clone();
+    for (a, b) in &out.renamed {
+        warn.push(format!("`{}` will be named `{}` to meet Stata naming rules.", a, b));
+    }
+    warn
+}
+
+/// A Stata file's time stamp, `dd Mon yyyy hh:mm`, from an ISO time.
+fn stata_stamp(iso: &str) -> String {
+    let (d, t) = spss_stamp(iso);
+    format!("{} {} {}", d.get(..6).unwrap_or(""), iso.get(..4).unwrap_or("2000"), t.get(..5).unwrap_or("00:00"))
+}
+
+#[cfg(test)]
+#[test]
+fn stata_time_stamp() {
+    assert_eq!(stata_stamp("2026-12-08T09:05:31Z"), "08 Dec 2026 09:05");
 }
 
 fn spss_stamp(iso: &str) -> (String, String) {

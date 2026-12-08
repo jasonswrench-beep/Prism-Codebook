@@ -6,8 +6,10 @@
 # Real study data is never committed (spec principle). Test data is synthetic and lives in tests/fixtures.
 /local-check/
 *.sav
+*.dta
 *.xlsx
 !tests/fixtures/**/*.sav
+!tests/fixtures/**/*.dta
 !tests/fixtures/**/*.xlsx
 /.claude/
 *.tsbuildinfo

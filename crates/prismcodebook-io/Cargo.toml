@@ -1,6 +1,6 @@
 [package]
 name = "prismcodebook-io"
-description = "Prism Codebook file formats: CSV, Excel and SPSS readers, and SPSS and Excel writers."
+description = "Prism Codebook file formats: CSV, Excel, SPSS and Stata readers, and SPSS, Excel and Stata writers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

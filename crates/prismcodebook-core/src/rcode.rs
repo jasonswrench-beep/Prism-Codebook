@@ -3,7 +3,7 @@
 //! The script reads the source file, gives each column its stable variable ID, and repeats every active step with
 //! small helper functions that follow the engine's rules: declared missing codes stay in the data and are left out of
 //! calculations, comparisons with a missing value are missing, and a scale score needs its fewest answered items.
-//! It uses base R; an SPSS source needs the haven package and an Excel source the readxl package.
+//! It uses base R; an SPSS or Stata source needs the haven package and an Excel source the readxl package.
 //!
 //! The script is a convenience. Prism Codebook's own canonical CSV stays the reference: R writes numbers with 15
 //! significant digits, so the R output can differ from it in the last digit.
@@ -289,6 +289,23 @@ pub fn r_script(recipe: &Recipe, raw: &RawTable, source_file: &str, created: &st
         SourceFormat::Spss => {
             o.push("# Needs the haven package: install.packages(\"haven\"). User-missing values are kept as values.".into());
             o.push("raw <- as.data.frame(haven::zap_labels(haven::read_sav(src, user_na = TRUE)))".into());
+        }
+        SourceFormat::Stata => {
+            o.push("# Needs the haven package: install.packages(\"haven\").".into());
+            o.push("raw <- haven::read_dta(src)".into());
+            let tagged: Vec<&crate::table::RawColumn> = raw.columns.iter().filter(|c| !c.extended_codes.is_empty()).collect();
+            if !tagged.is_empty() {
+                o.push("# Codes declared missing were stored as extended missing values (.a, .b, ...); put the codes back, as".into());
+                o.push("# Prism Codebook does when it reads the file.".into());
+                o.push("pc_untag <- function(x, codes) { for (k in names(codes)) x[haven::is_tagged_na(x, k)] <- codes[[k]]; x }".into());
+                for c in tagged {
+                    let codes: Vec<String> = c.extended_codes.iter().map(|(k, x)| format!("{} = {}", k, n(*x))).collect();
+                    o.push(format!("raw[[{}]] <- pc_untag(raw[[{}]], c({}))", q(&c.name), q(&c.name), codes.join(", ")));
+                }
+            }
+            o.push("raw <- as.data.frame(haven::zap_labels(raw))".into());
+            o.push("# Date-times (%tc) are text, as Prism Codebook reads them.".into());
+            o.push("raw[] <- lapply(raw, function(x) if (inherits(x, \"POSIXct\")) format(x, \"%Y-%m-%d %H:%M:%S\", tz = \"UTC\") else x)".into());
         }
     }
     o.push(String::new());
