@@ -45,6 +45,7 @@ Choices made in the build that the specification left open, with the reason. Any
 ## Questions for Jason
 
 - **The PDF codebook.** The specification asks for an accessible PDF. A tagged, accessible PDF has to be written by Prism Codebook itself (a sizeable piece of work) or made from the Word or web version by another program, which the user would then need. Which way is preferred is open; until then the web page and the Word document are the accessible versions.
+- **The Prism Survey link.** The specification lists a Prism Survey export as an input. Prism Survey does not write a data export yet (its data format is planned, not built), so there is nothing to read today. The choices are: (a) read the scale definitions Prism Survey already saves, so that mapped columns take its value labels, scale membership, reversed items and scale scores; (b) wait for the Prism Survey data format and read it whole; or (c) both, (a) now and (b) later. Until this is settled, Prism Survey data arrives as CSV, Excel or SPSS like any other file.
 
 ## Known limits
 
