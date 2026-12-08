@@ -375,7 +375,8 @@ dependencies = [
 name = "prismcodebook-cli"
 version = "0.1.0"
 dependencies = [
- "prismcodebook-core",
+ "prismcodebook-api",
+ "serde_json",
 ]
 
 [[package]]

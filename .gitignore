@@ -9,3 +9,4 @@
 *.xlsx
 !tests/fixtures/**/*.sav
 !tests/fixtures/**/*.xlsx
+/.claude/

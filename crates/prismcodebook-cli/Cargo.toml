@@ -1,5 +1,6 @@
 [package]
 name = "prismcodebook-cli"
+description = "The Prism Codebook command line: runs commands and replays recipes; in development builds, the browser bridge."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,5 +8,13 @@ license.workspace = true
 authors.workspace = true
 publish = false
 
+[[bin]]
+name = "prismcodebook"
+path = "src/main.rs"
+
+[features]
+dev-server = []
+
 [dependencies]
-prismcodebook-core = { path = "../prismcodebook-core" }
+prismcodebook-api = { path = "../prismcodebook-api" }
+serde_json.workspace = true

@@ -540,8 +540,9 @@ impl Api {
 
     fn replay_state(&self) -> R<Value> {
         let s = self.replay.as_ref().ok_or_else(|| ApiError::new("replay", "no replay is in progress"))?;
+        // The updated recipe holds each step as decided for this wave, so the view shows the settings that ran.
         let steps: Vec<Value> = s
-            .recipe
+            .updated
             .steps
             .iter()
             .map(|st| {

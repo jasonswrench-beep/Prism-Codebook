@@ -1,0 +1,521 @@
+// The step builder above the grid: choose a step, fill in its settings, preview what it changes, then apply it with an
+// optional note. Every applied step is added to the recipe.
+
+import { useEffect, useMemo, useState } from 'react';
+import type { ChangeEvent, ReactNode } from 'react';
+import { call, errorText } from './bridge';
+import { Inline } from './Inline';
+import type { Preview, State, StepKind, Variable } from './types';
+import { parsePairs, toScalar } from './util';
+
+const KINDS: { type: string; label: string }[] = [
+  { type: 'setMissing', label: 'Set missing values' },
+  { type: 'reverseCode', label: 'Reverse code' },
+  { type: 'scaleScore', label: 'Scale score' },
+  { type: 'recode', label: 'Recode values' },
+  { type: 'compute', label: 'Compute a variable' },
+  { type: 'standardize', label: 'Standardize or center' },
+  { type: 'flag', label: 'Flag rows by rule' },
+  { type: 'excludeFlagged', label: 'Exclude flagged rows' },
+  { type: 'splitMultiple', label: 'Split multiple response' },
+  { type: 'setValueLabels', label: 'Set value labels' },
+  { type: 'setScale', label: 'Set scale membership' },
+  { type: 'rename', label: 'Rename' },
+  { type: 'relabel', label: 'Relabel' },
+  { type: 'setLevel', label: 'Set measurement level' },
+  { type: 'toNumeric', label: 'Convert text to numeric' },
+  { type: 'toText', label: 'Convert numeric to text' },
+];
+
+export function VarPicker(props: {
+  label: string;
+  vars: Variable[];
+  selected: string[];
+  onChange: (ids: string[]) => void;
+  single?: boolean;
+}) {
+  const [filter, setFilter] = useState('');
+  // A choice the picker does not offer (a text variable when only numeric ones fit) is dropped, never kept out of sight.
+  const allowed = props.vars.map((v) => v.id).join(' ');
+  useEffect(() => {
+    const keep = props.selected.filter((id) => props.vars.some((v) => v.id === id));
+    if (keep.length !== props.selected.length) props.onChange(keep);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowed, props.selected.join(' ')]);
+  const shown =props.vars.filter((v) => (v.name + ' ' + v.label).toLowerCase().includes(filter.toLowerCase()));
+  const toggle = (id: string) => {
+    if (props.single) props.onChange([id]);
+    else props.onChange(props.selected.includes(id) ? props.selected.filter((x) => x !== id) : [...props.selected, id]);
+  };
+  return (
+    <fieldset className="varpicker">
+      <legend>
+        {props.label} {props.selected.length > 0 && <span className="muted">({props.selected.length} chosen)</span>}
+      </legend>
+      <input type="search" placeholder="Filter variables" aria-label={`Filter: ${props.label}`} value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <div className="varpicker-list" role="group" aria-label={props.label}>
+        {shown.map((v) => (
+          <label key={v.id} className="varpicker-item">
+            <input type={props.single ? 'radio' : 'checkbox'} name={props.single ? props.label : undefined} checked={props.selected.includes(v.id)} onChange={() => toggle(v.id)} />
+            <span className="mono">{v.name}</span>
+            {v.label && <span className="muted"> {v.label}</span>}
+          </label>
+        ))}
+        {shown.length === 0 && <p className="muted">No variables match.</p>}
+      </div>
+      {!props.single && (
+        <div className="row gap">
+          <button type="button" className="link" onClick={() => props.onChange(Array.from(new Set([...props.selected, ...shown.map((v) => v.id)])))}>
+            Choose all shown
+          </button>
+          <button type="button" className="link" onClick={() => props.onChange([])}>
+            Clear
+          </button>
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+function Field(props: { label: string; children: ReactNode; hint?: string }) {
+  return (
+    <label className="field">
+      <span>{props.label}</span>
+      {props.children}
+      {props.hint && <small className="muted">{props.hint}</small>}
+    </label>
+  );
+}
+
+/** Reads "1,2 -> 1; 3 -> 2; 4-5 -> 3; sysmis -> 0" into recode rules. */
+function parseRules(text: string): { from: unknown; to: unknown }[] {
+  return text
+    .split(/[;\n]/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const [l, r] = p.split(/->|→/).map((s) => (s ?? '').trim());
+      if (r === undefined) throw new Error(`"${p}" needs an arrow, as in 1,2 -> 1`);
+      let from: unknown;
+      const range = l.match(/^(-?[\d.]+)\s*(?:to|-)\s*(-?[\d.]+)$/);
+      if (/^sysmis|^system missing|^blank/i.test(l)) from = { match: 'systemMissing' };
+      else if (range) from = { match: 'range', lo: Number(range[1]), hi: Number(range[2]) };
+      else from = { match: 'values', values: l.split(',').map((s) => toScalar(s)) };
+      const to = /^sysmis|^system missing|^blank/i.test(r) ? { to: 'systemMissing' } : { to: 'value', value: toScalar(r) };
+      return { from, to };
+    });
+}
+
+export function StepBuilder(props: { state: State; selected: string[]; onApplied: (s: State, summary: string) => void }) {
+  const { state } = props;
+  const [type, setType] = useState('setMissing');
+  const [vars, setVars] = useState<string[]>(props.selected);
+  const [f, setF] = useState<Record<string, string>>({});
+  const [note, setNote] = useState('');
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const numeric = state.variables.filter((v) => v.type === 'numeric');
+  const flags = numeric.filter((v) => v.valueLabels.some((l) => l.label === 'Flagged'));
+
+  useEffect(() => setVars(props.selected), [props.selected]);
+  useEffect(() => {
+    setPreview(null);
+    setError(null);
+  }, [type, vars, f]);
+
+  const set = (k: string) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
+  const v1 = vars[0] ?? '';
+
+  // Suggest a reverse-coding range from the items' scale or value labels.
+  const suggested = useMemo(() => {
+    const v = state.variables.find((x) => x.id === v1);
+    if (!v) return { min: '', max: '' };
+    if (v.scale?.min !== undefined && v.scale?.max !== undefined) return { min: String(v.scale.min), max: String(v.scale.max) };
+    const codes = new Set(v.missing.codes.map((c) => Number(c.value)));
+    const nums = v.valueLabels.map((l) => Number(l.value)).filter((x) => !Number.isNaN(x) && !codes.has(x));
+    return nums.length ? { min: String(Math.min(...nums)), max: String(Math.max(...nums)) } : { min: '', max: '' };
+  }, [v1, state.variables]);
+
+  function build(): StepKind {
+    const need = (k: string, what: string) => {
+      const x = (f[k] ?? '').trim();
+      if (!x) throw new Error(`Enter ${what}.`);
+      return x;
+    };
+    const needVars = () => {
+      if (vars.length === 0) throw new Error('Choose at least one variable.');
+      return vars;
+    };
+    switch (type) {
+      case 'setMissing': {
+        const codes = parsePairs(f.codes ?? '').map((p) => ({ value: p.value, meaning: p.label || undefined }));
+        const range = f.rangeLo && f.rangeHi ? [Number(f.rangeLo), Number(f.rangeHi)] : undefined;
+        return { type, vars: needVars(), codes, range, blank: f.blank === 'valid' ? 'valid' : 'systemMissing' };
+      }
+      case 'reverseCode':
+        return {
+          type,
+          vars: needVars(),
+          min: Number(f.min ?? suggested.min),
+          max: Number(f.max ?? suggested.max),
+          intoSuffix: f.into === 'new' ? f.suffix || '_r' : undefined,
+        };
+      case 'scaleScore':
+        return { type, name: need('name', 'a name for the score'), label: f.label ?? '', items: needVars(), method: f.method === 'sum' ? 'sum' : 'mean', minAnswered: Number(f.minAnswered ?? vars.length) };
+      case 'recode': {
+        const into = f.into === 'new' ? { name: need('newName', 'a name for the new variable'), label: f.newLabel ?? '' } : undefined;
+        const labels = f.labels?.trim() ? parsePairs(f.labels) : undefined;
+        return { type, var: needVars()[0], rules: parseRules(need('rules', 'the recode rules')), otherwise: f.otherwise === 'systemMissing' ? 'systemMissing' : 'copy', into, labels };
+      }
+      case 'compute':
+        return { type, name: need('name', 'a name'), label: f.label ?? '', formula: need('formula', 'a formula') };
+      case 'standardize':
+        return { type, var: needVars()[0], method: f.method === 'center' ? 'center' : 'z', name: need('name', 'a name for the new variable') };
+      case 'flag':
+        return { type, name: need('name', 'a name for the flag'), label: f.label ?? '', rule: need('rule', 'a rule') };
+      case 'excludeFlagged':
+        return { type, flag: need('flag', 'the flag variable') };
+      case 'splitMultiple':
+        return { type, var: needVars()[0], separator: f.separator || ';', prefix: need('prefix', 'a name prefix'), options: need('options', 'the options').split(/[;\n]/).map((s) => s.trim()).filter(Boolean) };
+      case 'setValueLabels':
+        return { type, vars: needVars(), labels: parsePairs(f.labels ?? '') };
+      case 'setScale':
+        return { type, vars: needVars(), scale: need('scale', 'the scale name'), min: f.min ? Number(f.min) : undefined, max: f.max ? Number(f.max) : undefined };
+      case 'rename':
+        return { type, var: needVars()[0], name: need('name', 'the new name') };
+      case 'relabel':
+        return { type, var: needVars()[0], label: f.label ?? '' };
+      case 'setLevel':
+        return { type, vars: needVars(), level: f.level || 'nominal' };
+      case 'toNumeric':
+        return { type, var: needVars()[0], unparsable: f.unparsable === 'missing' ? 'missing' : 'stop' };
+      case 'toText':
+        return { type, var: needVars()[0] };
+    }
+    throw new Error('Choose a step.');
+  }
+
+  async function doPreview() {
+    setError(null);
+    try {
+      const step = build();
+      setBusy(true);
+      setPreview(await call<Preview>('step.preview', { step }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function apply() {
+    setError(null);
+    try {
+      const step = build();
+      setBusy(true);
+      const r = await call<{ state: State; outcome: { summary: string } }>('step.apply', { step, note });
+      setPreview(null);
+      setNote('');
+      setF({});
+      props.onApplied(r.state, r.outcome.summary);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const single = ['recode', 'standardize', 'splitMultiple', 'rename', 'relabel', 'toNumeric', 'toText'].includes(type);
+  const pickerVars = ['reverseCode', 'scaleScore', 'standardize', 'toText'].includes(type) ? numeric : type === 'toNumeric' ? state.variables.filter((v) => v.type === 'text') : state.variables;
+  const usesVars = !['compute', 'flag', 'excludeFlagged'].includes(type);
+
+  return (
+    <section className="stepbuilder" aria-labelledby="sb-title">
+      <div className="row gap wrap">
+        <h2 id="sb-title" className="h-inline">
+          Add a step
+        </h2>
+        <label className="row gap">
+          <span className="sr-only">Step</span>
+          <select value={type} onChange={(e) => setType(e.target.value)}>
+            {KINDS.map((k) => (
+              <option key={k.type} value={k.type}>
+                {k.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="muted">Step {state.recipe.nextStep}. Previewing changes nothing.</span>
+      </div>
+      <div className="sb-body">
+        {usesVars && <VarPicker label={single ? 'Variable' : 'Variables'} vars={pickerVars} selected={single ? vars.slice(0, 1) : vars} onChange={setVars} single={single} />}
+        <div className="sb-fields">
+          {type === 'setMissing' && (
+            <>
+              <Field label="Missing codes" hint="value = meaning; separate with semicolons. Leave empty to declare none.">
+                <input value={f.codes ?? ''} onChange={set('codes')} placeholder="99 = Prefer not to answer; 98 = Don't know" />
+              </Field>
+              <div className="row gap">
+                <Field label="Missing range from">
+                  <input value={f.rangeLo ?? ''} onChange={set('rangeLo')} inputMode="decimal" size={6} />
+                </Field>
+                <Field label="to">
+                  <input value={f.rangeHi ?? ''} onChange={set('rangeHi')} inputMode="decimal" size={6} />
+                </Field>
+              </div>
+              <Field label="Blank cells">
+                <select value={f.blank ?? 'systemMissing'} onChange={set('blank')}>
+                  <option value="systemMissing">System missing</option>
+                  <option value="valid">A valid, empty answer (text only)</option>
+                </select>
+              </Field>
+            </>
+          )}
+          {type === 'reverseCode' && (
+            <>
+              <div className="row gap">
+                <Field label="Scale minimum">
+                  <input value={f.min ?? suggested.min} onChange={set('min')} inputMode="decimal" size={5} />
+                </Field>
+                <Field label="Scale maximum">
+                  <input value={f.max ?? suggested.max} onChange={set('max')} inputMode="decimal" size={5} />
+                </Field>
+              </div>
+              <Field label="Write the result">
+                <select value={f.into ?? 'same'} onChange={set('into')}>
+                  <option value="same">Into the same variable</option>
+                  <option value="new">Into new variables</option>
+                </select>
+              </Field>
+              {f.into === 'new' && (
+                <Field label="Name suffix">
+                  <input value={f.suffix ?? '_r'} onChange={set('suffix')} size={6} />
+                </Field>
+              )}
+            </>
+          )}
+          {type === 'scaleScore' && (
+            <>
+              <Field label="Score name">
+                <input value={f.name ?? ''} onChange={set('name')} />
+              </Field>
+              <Field label="Label">
+                <input value={f.label ?? ''} onChange={set('label')} />
+              </Field>
+              <Field label="Method">
+                <select value={f.method ?? 'mean'} onChange={set('method')}>
+                  <option value="mean">Mean of answered items</option>
+                  <option value="sum">Sum of answered items</option>
+                </select>
+              </Field>
+              <Field label="Fewest answered items" hint={`Out of ${vars.length}. Declared missing codes and blanks do not count as answers.`}>
+                <input value={f.minAnswered ?? String(vars.length || '')} onChange={set('minAnswered')} inputMode="numeric" size={4} />
+              </Field>
+            </>
+          )}
+          {type === 'recode' && (
+            <>
+              <Field label="Rules" hint="old -> new; separate with semicolons. Ranges: 4-5 -> 3. Blanks: sysmis -> 0.">
+                <textarea value={f.rules ?? ''} onChange={set('rules')} rows={3} placeholder="1,2 -> 1; 3 -> 2; 4-5 -> 3" />
+              </Field>
+              <Field label="Values no rule matches">
+                <select value={f.otherwise ?? 'copy'} onChange={set('otherwise')}>
+                  <option value="copy">Keep them</option>
+                  <option value="systemMissing">Make them system missing</option>
+                </select>
+              </Field>
+              <Field label="Write the result">
+                <select value={f.into ?? 'same'} onChange={set('into')}>
+                  <option value="same">Into the same variable</option>
+                  <option value="new">Into a new variable</option>
+                </select>
+              </Field>
+              {f.into === 'new' && (
+                <>
+                  <Field label="New name">
+                    <input value={f.newName ?? ''} onChange={set('newName')} />
+                  </Field>
+                  <Field label="New label">
+                    <input value={f.newLabel ?? ''} onChange={set('newLabel')} />
+                  </Field>
+                </>
+              )}
+              <Field label="Value labels for the result (optional)">
+                <input value={f.labels ?? ''} onChange={set('labels')} placeholder="1 = Low; 2 = Middle; 3 = High" />
+              </Field>
+            </>
+          )}
+          {(type === 'compute' || type === 'flag') && (
+            <>
+              <Field label="Name">
+                <input value={f.name ?? ''} onChange={set('name')} />
+              </Field>
+              <Field label="Label">
+                <input value={f.label ?? ''} onChange={set('label')} />
+              </Field>
+              <Field
+                label={type === 'compute' ? 'Formula' : 'Flag rows where'}
+                hint="Use variable names; names with spaces go in `backticks`. Functions: mean, sum, min, max, nvalid, abs, sqrt, ln, round, if, missing, value. Missing values (either kind) make the result missing; value(x) reads a declared code."
+              >
+                <input className="mono" value={type === 'compute' ? (f.formula ?? '') : (f.rule ?? '')} onChange={set(type === 'compute' ? 'formula' : 'rule')} placeholder={type === 'compute' ? 'mean(trust_1, trust_2) * 2' : 'duration_sec < 120'} />
+              </Field>
+            </>
+          )}
+          {type === 'standardize' && (
+            <>
+              <Field label="Method">
+                <select value={f.method ?? 'z'} onChange={set('method')}>
+                  <option value="z">z-score (mean 0, standard deviation 1)</option>
+                  <option value="center">Center (subtract the mean)</option>
+                </select>
+              </Field>
+              <Field label="New name">
+                <input value={f.name ?? ''} onChange={set('name')} />
+              </Field>
+            </>
+          )}
+          {type === 'excludeFlagged' && (
+            <Field label="Flag variable" hint="Rows marked 1 leave this dataset version. The source keeps every row.">
+              <select value={f.flag ?? ''} onChange={set('flag')}>
+                <option value="">Choose a flag</option>
+                {flags.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {type === 'splitMultiple' && (
+            <>
+              <Field label="Separator">
+                <input value={f.separator ?? ';'} onChange={set('separator')} size={3} />
+              </Field>
+              <Field label="Options" hint="One per line or separated by semicolons, in the order the indicators should take.">
+                <textarea value={f.options ?? ''} onChange={set('options')} rows={3} />
+              </Field>
+              <Field label="Name prefix" hint="Indicators are named prefix1, prefix2, ...">
+                <input value={f.prefix ?? ''} onChange={set('prefix')} />
+              </Field>
+            </>
+          )}
+          {type === 'setValueLabels' && (
+            <Field label="Value labels" hint="value = label; separate with semicolons. Replaces the current labels.">
+              <textarea value={f.labels ?? ''} onChange={set('labels')} rows={3} placeholder="1 = Strongly disagree; 2 = Disagree; 3 = Neither; 4 = Agree; 5 = Strongly agree; 99 = Prefer not to answer" />
+            </Field>
+          )}
+          {type === 'setScale' && (
+            <>
+              <Field label="Scale name">
+                <input value={f.scale ?? ''} onChange={set('scale')} />
+              </Field>
+              <div className="row gap">
+                <Field label="Response minimum">
+                  <input value={f.min ?? ''} onChange={set('min')} size={5} />
+                </Field>
+                <Field label="Response maximum">
+                  <input value={f.max ?? ''} onChange={set('max')} size={5} />
+                </Field>
+              </div>
+            </>
+          )}
+          {type === 'rename' && (
+            <Field label="New name">
+              <input value={f.name ?? ''} onChange={set('name')} />
+            </Field>
+          )}
+          {type === 'relabel' && (
+            <Field label="New label">
+              <input value={f.label ?? ''} onChange={set('label')} />
+            </Field>
+          )}
+          {type === 'setLevel' && (
+            <Field label="Level">
+              <select value={f.level ?? 'nominal'} onChange={set('level')}>
+                <option value="nominal">Nominal</option>
+                <option value="ordinal">Ordinal</option>
+                <option value="scale">Scale</option>
+              </select>
+            </Field>
+          )}
+          {type === 'toNumeric' && (
+            <Field label="Values that are not numbers">
+              <select value={f.unparsable ?? 'stop'} onChange={set('unparsable')}>
+                <option value="stop">Stop and show them</option>
+                <option value="missing">Make them system missing</option>
+              </select>
+            </Field>
+          )}
+          <Field label="Note for the recipe (optional)">
+            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why this step was taken" />
+          </Field>
+          <div className="row gap">
+            <button type="button" onClick={doPreview} disabled={busy}>
+              Preview
+            </button>
+            <button type="button" className="primary" onClick={apply} disabled={busy || !preview?.ok}>
+              Apply step {state.recipe.nextStep}
+            </button>
+          </div>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+        {preview && <PreviewPanel p={preview} />}
+      </div>
+    </section>
+  );
+}
+
+function PreviewPanel({ p }: { p: Preview }) {
+  if (!p.ok)
+    return (
+      <div className="preview" role="status">
+        <h3>This step cannot be applied</h3>
+        <p className="error">{p.error}</p>
+      </div>
+    );
+  return (
+    <div className="preview" role="status" aria-live="polite">
+      <h3>Preview</h3>
+      <p><Inline text={p.outcome?.summary} /></p>
+      <ul className="facts">
+        <li>{p.rowsAffected} rows affected</li>
+        <li>{p.changedValues} values changed</li>
+        {p.rowsRemoved > 0 && <li>{p.rowsRemoved} rows leave this dataset version</li>}
+        {p.newVariables.length > 0 && <li>New: {p.newVariables.join(', ')}</li>}
+      </ul>
+      {p.warnings.map((w) => (
+        <p key={w} className="warn">
+          {w}
+        </p>
+      ))}
+      {p.samples.length > 0 && (
+        <table className="compact">
+          <caption>Sample of values before and after</caption>
+          <thead>
+            <tr>
+              <th scope="col">Row</th>
+              <th scope="col">Variable</th>
+              <th scope="col">Before</th>
+              <th scope="col">After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {p.samples.map((s, i) => (
+              <tr key={i}>
+                <td>{s.row}</td>
+                <td className="mono">{s.variable}</td>
+                <td>{s.before === '' ? <span className="muted">blank</span> : s.before}</td>
+                <td>{s.after === '' ? <span className="muted">blank</span> : s.after}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
