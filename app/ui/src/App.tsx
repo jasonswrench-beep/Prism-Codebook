@@ -3,13 +3,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { call, errorText, pickFile, pickFolder, pickSave } from './bridge';
+import { call, errorText, pickFile, pickFolder } from './bridge';
 import { Inline } from './Inline';
 import { DataView } from './DataView';
 import { ImportView, baseName } from './ImportView';
 import { ProfileView } from './ProfileView';
 import { RecipeView } from './RecipeView';
-import { ReplayView } from './ReplayView';
+import { ReplayStart, ReplayView } from './ReplayView';
 import { ShareView } from './ShareView';
 import { WavesView } from './WavesView';
 import type { ImportPreview, ReplayState, State } from './types';
@@ -142,7 +142,7 @@ export function App() {
     { id: 'waves', label: `Waves (${state.sources.length})`, icon: 'tab-waves' },
     { id: 'export', label: 'Export', icon: 'tab-export' },
     { id: 'share', label: 'Share', icon: 'tab-share' },
-    ...(replay ? [{ id: 'replay' as Tab, label: 'Replay', icon: 'tab-replay' as IconName }] : []),
+    { id: 'replay', label: 'Replay', icon: 'tab-replay' },
   ];
 
   return (
@@ -182,13 +182,13 @@ export function App() {
         {tab === 'waves' && <WavesView state={state} onMessage={setMessage} />}
         {tab === 'export' && <ExportView state={state} onState={setState} onMessage={setMessage} onError={setError} />}
         {tab === 'share' && <ShareView state={state} onMessage={setMessage} />}
+        {tab === 'replay' && !replay && <ReplayStart state={state} busy={busy} onStart={replayNew} />}
         {tab === 'replay' && replay && (
           <ReplayView
             replay={replay}
             state={state}
             onReplay={(r) => {
               setReplay(r);
-              if (!r) setTab('data');
             }}
             onState={onState}
           />
@@ -322,135 +322,164 @@ function PdfFontPicker(props: { state: State; onState: (s: State) => void; onErr
   );
 }
 
+interface ExportItem {
+  key: string;
+  label: string;
+  cmd: string;
+  file: (stem: string) => string;
+  extra?: Record<string, unknown>;
+}
+
+const EXPORT_GROUPS: { title: string; hint: string; items: ExportItem[] }[] = [
+  {
+    title: 'Data files',
+    hint: 'The cleaned data. The CSV is the canonical form (UTF-8, exact numbers, ISO dates, blank for system missing) with a dictionary beside it, and the same source and recipe always give the same bytes.',
+    items: [
+      { key: 'csv', label: 'CSV and its dictionary (.csv)', cmd: 'export.csv', file: (s) => `${s}.csv` },
+      { key: 'xlsx', label: 'Excel (.xlsx)', cmd: 'export.xlsx', file: (s) => `${s}.xlsx` },
+      { key: 'sav', label: 'SPSS (.sav)', cmd: 'export.spss', file: (s) => `${s}.sav` },
+      { key: 'dta', label: 'Stata (.dta)', cmd: 'export.stata', file: (s) => `${s}.dta` },
+    ],
+  },
+  {
+    title: 'Documentation',
+    hint: 'The dictionary lists every variable with its labels, missing values and how it was made. The codebook adds counts and statistics; the PDF is tagged, with bookmarks and a linked list of variables. The report lists every step for a methods appendix.',
+    items: [
+      { key: 'dict-csv', label: 'Data dictionary table (.csv)', cmd: 'export.dictionary', file: (s) => `${s}-dictionary.csv`, extra: { format: 'csv' } },
+      { key: 'dict-json', label: 'Data dictionary (.json)', cmd: 'export.dictionary', file: (s) => `${s}-dictionary.json`, extra: { format: 'json' } },
+      { key: 'dict-html', label: 'Data dictionary page (.html)', cmd: 'export.dictionary', file: (s) => `${s}-dictionary.html`, extra: { format: 'html' } },
+      { key: 'cb-pdf', label: 'Codebook (.pdf)', cmd: 'export.codebook', file: (s) => `${s}-codebook.pdf`, extra: { format: 'pdf' } },
+      { key: 'cb-docx', label: 'Codebook (.docx)', cmd: 'export.codebook', file: (s) => `${s}-codebook.docx`, extra: { format: 'docx' } },
+      { key: 'cb-html', label: 'Codebook page (.html)', cmd: 'export.codebook', file: (s) => `${s}-codebook.html`, extra: { format: 'html' } },
+      { key: 'rep-html', label: 'Cleaning report (.html)', cmd: 'export.report', file: (s) => `${s}-cleaning-report.html`, extra: { format: 'html' } },
+      { key: 'rep-md', label: 'Cleaning report (.md)', cmd: 'export.report', file: (s) => `${s}-cleaning-report.md`, extra: { format: 'md' } },
+    ],
+  },
+  {
+    title: 'Reproducibility',
+    hint: 'The recipe replays every step on the next wave ("Replay a recipe on a new file"). The R script repeats the cleaning outside Prism Codebook; keep it beside the source file.',
+    items: [
+      { key: 'recipe', label: 'Recipe (.json)', cmd: 'recipe.export', file: (s) => `${s}-recipe.json` },
+      { key: 'r', label: 'R script (.R)', cmd: 'export.r', file: (s) => `${s}.R` },
+    ],
+  },
+];
+
 function ExportView(props: { state: State; onState: (s: State) => void; onMessage: (m: string) => void; onError: (e: string | null) => void }) {
   const [confirm, setConfirm] = useState<{ what: string; losses: string[]; go: () => Promise<void> } | null>(null);
-  const stem = props.state.name.replace(/[^\w.-]+/g, '-');
+  const [chosen, setChosen] = useState<string[]>(['csv', 'dict-csv', 'cb-pdf', 'recipe']);
+  const sep = props.state.folder.includes('\\') ? '\\' : '/';
+  const [folder, setFolder] = useState(`${props.state.folder}${sep}exports`);
+  const [busy, setBusy] = useState(false);
+  const stem = props.state.name.replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/[^\w.-]+/g, '-') || 'export';
+  const all = EXPORT_GROUPS.flatMap((g) => g.items);
+  const picked = all.filter((i) => chosen.includes(i.key));
+  const toggle = (k: string) => setChosen(chosen.includes(k) ? chosen.filter((x) => x !== k) : [...chosen, k]);
 
-  async function save(cmd: string, ext: string, label: string, extra: Record<string, unknown> = {}) {
+  async function exportSelected() {
     props.onError(null);
-    const path = await pickSave(`Save ${label}`, `${stem}.${ext}`, [ext], label);
-    if (!path) return;
+    setBusy(true);
+    const written: string[] = [];
+    const warnings: string[] = [];
+    const held: { item: ExportItem; path: string; losses: string[] }[] = [];
     try {
-      const r = await call<{ files?: string[]; needsConfirm?: boolean; losses?: string[]; warnings?: string[] }>(cmd, { path, ...extra });
-      if (r.needsConfirm) {
-        setConfirm({
-          what: label,
-          losses: r.losses ?? [],
-          go: async () => {
-            const r2 = await call<{ files: string[] }>(cmd, { path, ...extra, confirm: true });
-            props.onMessage(`Wrote ${r2.files.map(baseName).join(' and ')}.`);
-          },
-        });
-        return;
+      for (const item of picked) {
+        const path = `${folder}${sep}${item.file(stem)}`;
+        const r = await call<{ files?: string[]; needsConfirm?: boolean; losses?: string[]; warnings?: string[] }>(item.cmd, { path, ...item.extra });
+        if (r.needsConfirm) held.push({ item, path, losses: r.losses ?? [] });
+        else {
+          written.push(...(r.files ?? [path]));
+          warnings.push(...(r.warnings ?? []));
+        }
       }
-      props.onMessage(`Wrote ${(r.files ?? []).map(baseName).join(' and ')}.${(r.warnings ?? []).map((w) => ' ' + w).join('')}`);
     } catch (e) {
       props.onError(errorText(e));
+    } finally {
+      setBusy(false);
     }
+    if (written.length) props.onMessage(`Wrote ${[...new Set(written.map(baseName))].join(', ')}.${warnings.map((w) => ' ' + w).join('')}`);
+    if (held.length)
+      setConfirm({
+        what: held.map((h) => h.item.label).join(' and '),
+        losses: held.flatMap((h) => h.losses.map((l) => `${h.item.label}: ${l}`)),
+        go: async () => {
+          const files: string[] = [];
+          for (const h of held) files.push(...((await call<{ files: string[] }>(h.item.cmd, { path: h.path, ...h.item.extra, confirm: true })).files ?? []));
+          props.onMessage(`Wrote ${[...new Set(files.map(baseName))].join(', ')}.`);
+        },
+      });
   }
 
   return (
-    <main className="pad exportview" aria-labelledby="ex-title">
-      <h1 id="ex-title">Export</h1>
-      <p>Every output comes from the stored source and recipe version {props.state.recipe.version}; the source is never changed.</p>
-      <section className="cards">
-        <div className="card">
-          <h2>Clean dataset</h2>
-          <p>CSV in the canonical form (UTF-8, line feeds, exact numbers, ISO dates, blank for system missing), with a sidecar dictionary that says which codes are missing. The same source and recipe always give the same bytes.</p>
-          <div className="row gap wrap">
-            <button type="button" className="primary" onClick={() => save('export.csv', 'csv', 'Clean dataset (CSV)')}>
-              CSV and dictionary
-            </button>
-            <button type="button" onClick={() => save('export.spss', 'sav', 'SPSS data file')}>
-              SPSS (.sav)
-            </button>
-            <button type="button" onClick={() => save('export.stata', 'dta', 'Stata data file')}>
-              Stata (.dta)
-            </button>
-            <button type="button" onClick={() => save('export.xlsx', 'xlsx', 'Excel workbook')}>
-              Excel (.xlsx)
-            </button>
+    <main className="view exportview" aria-labelledby="ex-title">
+      <div className="viewhead">
+        <div>
+          <h1 id="ex-title">Export</h1>
+          <p className="muted">Create files from the stored source and recipe version {props.state.recipe.version}. The source file is never changed.</p>
+        </div>
+      </div>
+      {EXPORT_GROUPS.map((g) => (
+        <fieldset key={g.title} className="card-fieldset">
+          <legend>{g.title}</legend>
+          <p className="muted small">{g.hint}</p>
+          <div className="checkgrid">
+            {g.items.map((i) => (
+              <label key={i.key} className="check">
+                <input type="checkbox" checked={chosen.includes(i.key)} onChange={() => toggle(i.key)} />
+                {i.label}
+              </label>
+            ))}
+          </div>
+          {g.title === 'Documentation' && <PdfFontPicker state={props.state} onState={props.onState} onError={props.onError} />}
+        </fieldset>
+      ))}
+      <fieldset className="card-fieldset">
+        <legend>Destination</legend>
+        <div className="row gap destrow">
+        <label className="field grow">
+          <span>Folder</span>
+          <input value={folder} onChange={(e) => setFolder(e.target.value)} />
+        </label>
+        <button type="button" onClick={async () => setFolder((await pickFolder('Choose the folder for the exported files')) ?? folder)}>
+          <Icon name="project-open" />
+          Choose folder
+        </button>
+        </div>
+        <p className="muted small">Files are named after the project ({stem}). A file of the same name in that folder is replaced.</p>
+      </fieldset>
+      {picked.length > 0 ? (
+        <div className="banner ok">
+          <Icon name="status-ok" />
+          <div>
+            <strong>Ready to export {picked.length === 1 ? 'one file' : `${picked.length} files`}.</strong>
+            <p>
+              {props.state.rows} rows, {props.state.variables.length} variables, recipe version {props.state.recipe.version}. Declared missing codes stay documented in every format that can hold them;
+              you are asked first where a format cannot.
+            </p>
           </div>
         </div>
-        <div className="card">
-          <h2>Portable dictionary</h2>
-          <p>Every variable's ID, original name, name, label, type, level, value labels, missing declarations, scale membership, notes and a plain-language explanation.</p>
-          <div className="row gap wrap">
-            <button type="button" onClick={() => save('export.dictionary', 'json', 'Dictionary (JSON)', { format: 'json' })}>
-              JSON
-            </button>
-            <button type="button" onClick={() => save('export.dictionary', 'csv', 'Dictionary table (CSV)', { format: 'csv' })}>
-              Table (CSV)
-            </button>
-            <button type="button" onClick={() => save('export.dictionary', 'html', 'Dictionary (HTML)', { format: 'html' })}>
-              Readable page (HTML)
-            </button>
-          </div>
-        </div>
-        <div className="card">
-          <h2>Cleaning report</h2>
-          <p>Every step in order, with settings, counts, notes and dates, ready for a methods appendix.</p>
-          <div className="row gap wrap">
-            <button type="button" onClick={() => save('export.report', 'html', 'Cleaning report (HTML)', { format: 'html' })}>
-              HTML
-            </button>
-            <button type="button" onClick={() => save('export.report', 'md', 'Cleaning report (Markdown)', { format: 'md' })}>
-              Markdown
-            </button>
-          </div>
-        </div>
-        <div className="card">
-          <h2>Codebook</h2>
-          <p>One entry per variable with its response options and counts, missing codes, how it was made or scored, and summary statistics. Every version has real headings and table headers for screen readers; the PDF is tagged, with bookmarks and a linked list of variables.</p>
-          <div className="row gap">
-            <button type="button" onClick={() => save('export.codebook', 'html', 'Codebook (web page)', { format: 'html' })}>
-              Web page
-            </button>
-            <button type="button" onClick={() => save('export.codebook', 'docx', 'Codebook (Word)', { format: 'docx' })}>
-              Word
-            </button>
-            <button type="button" onClick={() => save('export.codebook', 'pdf', 'Codebook (PDF)', { format: 'pdf' })}>
-              PDF
-            </button>
-          </div>
-          <PdfFontPicker state={props.state} onState={props.onState} onError={props.onError} />
-        </div>
-        <div className="card">
-          <h2>Recipe</h2>
-          <p>The replayable file: each step, its settings and the schema it expects. Load it with "Replay a recipe on a new file".</p>
-          <p>The same steps as an R script, to reproduce the cleaning outside Prism Codebook. Keep it beside the source file.</p>
-          <div className="row gap">
-            <button type="button" onClick={() => save('recipe.export', 'json', 'Recipe')}>
-              Save the recipe
-            </button>
-            <button type="button" onClick={() => save('export.r', 'R', 'R script')}>
-              R code
-            </button>
-          </div>
-        </div>
-        <div className="card">
-          <h2>Everything</h2>
-          <p>Writes the CSV, its dictionary, the dictionary table and page, the codebook, the report, the recipe and its R script into the project's exports folder.</p>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                const r = await call<{ files: string[]; warnings?: string[] }>('export.all');
-                props.onMessage(`Wrote ${r.files.length} files to the exports folder.${(r.warnings ?? []).map((w) => ' ' + w).join('')}`);
-              } catch (e) {
-                props.onError(errorText(e));
-              }
-            }}
-          >
-            Export all
+      ) : (
+        <p className="muted">Choose at least one file.</p>
+      )}
+      <div className="row gap between">
+        <div className="row gap">
+          <button type="button" className="link" onClick={() => setChosen(all.map((i) => i.key))}>
+            Choose all
+          </button>
+          <button type="button" className="link" onClick={() => setChosen([])}>
+            Clear
           </button>
         </div>
-      </section>
+        <button type="button" className="primary" disabled={busy || picked.length === 0 || !folder} onClick={exportSelected}>
+          <Icon name="tab-export" />
+          Export selected
+        </button>
+      </div>
       {confirm && (
         <div className="modal-back">
           <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="lose-title" aria-describedby="lose-list">
             <h2 id="lose-title">Before writing the {confirm.what}</h2>
-            <p>This format cannot hold everything in the project. This is what will be lost or changed:</p>
+            <p>{confirm.what.includes(' and ') ? 'These formats cannot' : 'This format cannot'} hold everything in the project. This is what will be lost or changed:</p>
             <ul id="lose-list">
               {confirm.losses.map((l) => (
                 <li key={l}>{l}</li>

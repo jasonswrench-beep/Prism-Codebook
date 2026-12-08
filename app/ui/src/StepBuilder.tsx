@@ -9,7 +9,7 @@ import { Icon } from './Icon';
 import type { Preview, State, StepKind, Variable } from './types';
 import { parsePairs, toScalar } from './util';
 
-const KINDS: { type: string; label: string }[] = [
+export const KINDS: { type: string; label: string }[] = [
   { type: 'setMissing', label: 'Set missing values' },
   { type: 'reverseCode', label: 'Reverse code' },
   { type: 'scaleScore', label: 'Scale score' },

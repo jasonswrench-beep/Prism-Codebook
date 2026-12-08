@@ -3,6 +3,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { call, errorText } from './bridge';
+import { Icon } from './Icon';
 import { Inline } from './Inline';
 import type { State } from './types';
 
@@ -146,9 +147,11 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
 
   if (!masks) {
     return (
-      <main className="pad" aria-labelledby="sh-title">
-        <h1 id="sh-title">Shareable copy</h1>
-        {error ? <p className="error">{error}</p> : <p className="muted">Looking for identifiers…</p>}
+      <main className="view" aria-labelledby="sh-title">
+        <div className="viewhead">
+          <h1 id="sh-title">Shareable copy</h1>
+        </div>
+        {error ? <p className="banner error">{error}</p> : <p className="muted">Looking for identifiers…</p>}
       </main>
     );
   }
@@ -158,18 +161,27 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
   const d = preview?.disclosure;
 
   return (
-    <main className="pad shareview" aria-labelledby="sh-title">
-      <h1 id="sh-title">Shareable copy</h1>
-      <p>
-        Choose what happens to each variable. The copy is written to its own folder with a masking record and a disclosure review; this project's data and recipe stay as they
-        are. The suggestions below are a starting point from common patterns, not a judgment that the data are safe to share.
-      </p>
+    <main className="view shareview" aria-labelledby="sh-title">
+      <div className="viewhead">
+        <div>
+          <h1 id="sh-title">Shareable copy</h1>
+          <p className="muted">Choose what happens to each variable. The copy is written to its own folder with a masking record and a disclosure review; this project's data and recipe stay as they are.</p>
+        </div>
+      </div>
+      <div className="banner warn">
+        <Icon name="status-warn" />
+        <div>
+          <strong>Masking reduces disclosure risk; it does not remove it.</strong>
+          <p>The suggestions below are a starting point from common patterns, not a judgment that the data are safe to share. No file is sent from this application.</p>
+        </div>
+      </div>
       {error && (
-        <p className="error" role="alert">
+        <p className="banner error" role="alert">
+          <Icon name="status-error" />
           {error}
         </p>
       )}
-      <table className="compact">
+      <table className="datatable">
         <caption>What happens to each variable</caption>
         <thead>
           <tr>
@@ -247,7 +259,7 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
           })}
         </tbody>
       </table>
-      <div className="row gap wrap">
+      <div className="row gap wrap panelcard">
         <label className="field">
           <span>Report combinations shared by fewer than</span>
           <input className="num" inputMode="numeric" value={k} onChange={(e) => setK(Math.max(2, Number(e.target.value) || 2))} />
@@ -257,11 +269,29 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
         </label>
       </div>
 
-      <section aria-labelledby="sh-review" aria-live="polite">
+      <section className="panelcard" aria-labelledby="sh-review" aria-live="polite">
         <h2 id="sh-review">Disclosure review of the copy</h2>
-        <p className="warn small">This review searches for common patterns and counts combinations of values. It does not certify that the data are de-identified.</p>
+        <p className="muted small">This review searches for common patterns and counts combinations of values. It does not certify that the data are de-identified.</p>
         {d && (
           <>
+            <dl className="stats">
+              <div className="stat">
+                <dt>Direct identifiers</dt>
+                <dd className={d.direct.length ? 'warn-text' : 'ok-text'}>{d.direct.length}</dd>
+              </div>
+              <div className="stat">
+                <dt>Combinations</dt>
+                <dd>{d.quasi.length ? d.classes : 'none'}</dd>
+              </div>
+              <div className="stat">
+                <dt>Unique rows</dt>
+                <dd className={d.uniqueRows ? 'warn-text' : 'ok-text'}>{d.quasi.length ? d.uniqueRows : 'none'}</dd>
+              </div>
+              <div className="stat">
+                <dt>Rows in groups under {d.k}</dt>
+                <dd className={d.rowsBelowK ? 'warn-text' : 'ok-text'}>{d.quasi.length ? d.rowsBelowK : 'none'}</dd>
+              </div>
+            </dl>
             <h3>Direct identifiers</h3>
             {d.direct.length === 0 ? (
               <p>None found.</p>
@@ -313,7 +343,7 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
         )}
       </section>
 
-      <section aria-labelledby="sh-write">
+      <section className="panelcard" aria-labelledby="sh-write">
         <h2 id="sh-write">Write the copy</h2>
         {preview && (
           <p>
@@ -321,7 +351,7 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
             {plural(preview.record.entries.length - preview.record.removed.length, 'variable is', 'variables are')} masked; {preview.record.kept.length} stay as they are.
           </p>
         )}
-        <div className="row gap">
+        <div className="row gap destrow">
           <label className="field">
             <span>Name of the copy</span>
             <input value={name} onChange={(e) => setName(e.target.value)} />
@@ -332,7 +362,8 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
             disabled={!preview || !name.trim()}
             onClick={() => writeCopy(false)}
           >
-            Write the shareable copy
+            <Icon name="tab-share" />
+            Save the shareable copy
           </button>
         </div>
         <fieldset className="row gap wrap">
@@ -350,7 +381,7 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
           ))}
         </fieldset>
         {losses && (
-          <div className="warn" role="alert">
+          <div className="banner warn" role="alert">
             <p>These formats cannot hold everything in the copy:</p>
             <ul>
               {Object.entries(losses).flatMap(([f, ws]) => ws.map((w) => <li key={f + w}>{({ xlsx: 'Excel', spss: 'SPSS', stata: 'Stata', rds: 'R' } as Record<string, string>)[f] ?? f}: {w}</li>))}
@@ -366,7 +397,8 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
           </div>
         )}
         {written && (
-          <p>
+          <p className="banner ok">
+            <Icon name="status-ok" />
             Written to <span className="mono">{written.folder}</span>: the data, its dictionary, the masking record and the disclosure review.
             {written.linkFile && (
               <>

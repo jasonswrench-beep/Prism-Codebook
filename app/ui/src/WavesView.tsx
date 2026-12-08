@@ -4,6 +4,8 @@
 import { useEffect, useState } from 'react';
 import { call, errorText, pickSave } from './bridge';
 import { Inline } from './Inline';
+import { Icon } from './Icon';
+import emptyWaves from './assets/illustrations/empty-waves.svg?raw';
 import type { State } from './types';
 import { fmt, shortDate } from './util';
 
@@ -85,73 +87,70 @@ export function WavesView(props: { state: State; onMessage: (m: string) => void 
   };
 
   const rows = cmp ? cmp.variables.filter((v) => !only || v.differences.length > 0) : [];
+  const differing = cmp ? cmp.variables.filter((v) => v.differences.length > 0).length : 0;
   return (
-    <main className="pad" aria-labelledby="wv-title">
-      <h1 id="wv-title">Waves</h1>
-      <p className="muted">
-        Each wave is a file replayed into this project. A wave keeps the recipe version that cleaned it, so a change made for a later wave does not change an
-        earlier one until you bring it up to date. Variables are matched across waves by their IDs, whatever their names.
-      </p>
+    <main className="view" aria-labelledby="wv-title">
+      <div className="viewhead">
+        <div>
+          <h1 id="wv-title">Waves</h1>
+          <p className="muted">
+            Each wave is a file replayed into this project and keeps the recipe version that cleaned it, so a change made for a later wave does not change an earlier one
+            until you bring it up to date. Variables are matched across waves by their IDs, whatever their names.
+          </p>
+        </div>
+      </div>
       {error && (
-        <p className="error" role="alert">
-          {error}
+        <p className="banner error" role="alert">
+          <Icon name="status-error" /> {error}
         </p>
       )}
       {waves && (
-        <table className="compact">
-          <caption>Waves in this project</caption>
-          <thead>
-            <tr>
-              <th scope="col">Wave</th>
-              <th scope="col">File</th>
-              <th scope="col">Added</th>
-              <th scope="col">Rows</th>
-              <th scope="col">Cleaned with</th>
-            </tr>
-          </thead>
-          <tbody>
-            {waves.map((w) => (
-              <tr key={w.id}>
-                <th scope="row">
-                  <WaveName w={w} onDone={load} onError={setError} />
-                </th>
-                <td className="mono">{w.file}</td>
-                <td>{shortDate(w.imported)}</td>
-                <td>{w.rows ?? ''}</td>
-                <td>
-                  {w.stoppedAt ? (
-                    <span className="warn">{w.stoppedAt}</span>
-                  ) : w.active ? (
-                    'the current recipe (active wave)'
-                  ) : w.current ? (
-                    `recipe version ${w.recipeVersion}, the current one`
-                  ) : (
-                    <>
-                      recipe version {w.recipeVersion}{' '}
-                      <button
-                        type="button"
-                        className="link"
-                        onClick={async () => {
-                          try {
-                            const r = await call<{ changes: string[] }>('waves.changes', { id: w.id });
-                            setChanges({ id: w.id, list: r.changes });
-                          } catch (e) {
-                            setError(errorText(e));
-                          }
-                        }}
-                      >
-                        What changed since?
-                      </button>
-                    </>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ul className="wavecards" aria-label="Waves in this project">
+          {waves.map((w) => (
+            <li key={w.id} className={`wavecard ${w.active ? 'active' : ''}`}>
+              <div className="with-icon wavename">
+                <Icon name="tab-waves" />
+                <WaveName w={w} onDone={load} onError={setError} />
+              </div>
+              <div className="mono small">{w.file}</div>
+              <div className="muted small">
+                {w.rows ?? '?'} rows, added {shortDate(w.imported)}
+              </div>
+              <div className="small">
+                {w.stoppedAt ? (
+                  <span className="warn-text with-icon">
+                    <Icon name="status-warn" /> {w.stoppedAt}
+                  </span>
+                ) : w.active ? (
+                  'Cleaned with the current recipe (the active wave)'
+                ) : w.current ? (
+                  `Cleaned with recipe version ${w.recipeVersion}, the current one`
+                ) : (
+                  <>
+                    Cleaned with recipe version {w.recipeVersion}.{' '}
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={async () => {
+                        try {
+                          const r = await call<{ changes: string[] }>('waves.changes', { id: w.id });
+                          setChanges({ id: w.id, list: r.changes });
+                        } catch (e) {
+                          setError(errorText(e));
+                        }
+                      }}
+                    >
+                      What changed since?
+                    </button>
+                  </>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
       {changes && waves && (
-        <section aria-labelledby="wv-ch" className="scalelink">
+        <section aria-labelledby="wv-ch" className="panelcard">
           <h2 id="wv-ch">
             Since {waves.find((w) => w.id === changes.id)?.label} was cleaned (recipe version {waves.find((w) => w.id === changes.id)?.recipeVersion}, now {version})
           </h2>
@@ -189,9 +188,34 @@ export function WavesView(props: { state: State; onMessage: (m: string) => void 
           </div>
         </section>
       )}
-      {waves && waves.length < 2 && <p>This project has one wave. Replay the recipe on the next wave's file (Replay on a new wave) to add another.</p>}
+      {waves && waves.length < 2 && (
+        <div className="empty">
+          <span className="illustration" aria-hidden="true" dangerouslySetInnerHTML={{ __html: emptyWaves }} />
+          <h2>One wave so far</h2>
+          <p className="muted">Replay the recipe on the next wave's file (the Replay tab) to add another and compare them here.</p>
+        </div>
+      )}
+      {cmp && (
+        differing > 0 ? (
+          <div className="banner warn">
+            <Icon name="status-warn" />
+            <div>
+              <strong>{differing === 1 ? 'One variable differs' : `${differing} variables differ`} between waves.</strong>
+              <p>Each difference is listed under the variable below. Comparing changes no data.</p>
+            </div>
+          </div>
+        ) : (
+          <div className="banner ok">
+            <Icon name="status-ok" />
+            <div>
+              <strong>Every variable is defined the same way in every wave.</strong>
+              <p>Comparing changes no data.</p>
+            </div>
+          </div>
+        )
+      )}
       {waves && waves.length > 1 && (
-        <>
+        <section className="panelcard">
           <h2>One file with every wave</h2>
           <p className="muted">The waves stacked into one canonical CSV, with a variable saying which wave each row is from, and its dictionary beside it.</p>
           {notes ? (
@@ -221,18 +245,22 @@ export function WavesView(props: { state: State; onMessage: (m: string) => void 
                 if (p) await combine(p, false);
               }}
             >
+              <Icon name="tab-export" />
               Write one file with every wave…
             </button>
           )}
-        </>
+        </section>
       )}
       {cmp && (
         <>
-          <h2>The waves side by side</h2>
+          <h2 className="with-icon">
+            <Icon name="compare" />
+            The waves side by side
+          </h2>
           <label>
             <input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> Only variables that differ between waves
           </label>
-          <table className="compact waves">
+          <table className="datatable waves">
             <caption>
               {rows.length} variables. For each wave: valid values, declared missing and system missing; the mean and standard deviation of numbers; and the share
               of each value for variables with value labels or few values.
@@ -249,12 +277,13 @@ export function WavesView(props: { state: State; onMessage: (m: string) => void 
             </thead>
             <tbody>
               {rows.map((v) => (
-                <tr key={v.id}>
+                <tr key={v.id} className={v.differences.length ? 'flagged' : ''}>
                   <th scope="row">
                     <span className="mono">{v.name}</span> <span className="muted">{v.id}</span>
                     {v.label && <div className="muted">{v.label}</div>}
                     {v.differences.map((d) => (
-                      <div key={d} className="warn">
+                      <div key={d} className="with-icon">
+                        <Icon name="status-warn" />
                         <Inline text={d} />
                       </div>
                     ))}

@@ -4,6 +4,8 @@
 import { useState } from 'react';
 import { call, errorText, pickFolder } from './bridge';
 import type { ColumnGuess, ImportPreview, State } from './types';
+import { Icon } from './Icon';
+import icon from './assets/icon.svg';
 
 interface Choice {
   name: string;
@@ -69,20 +71,60 @@ export function ImportView(props: { initial: ImportPreview; onCreated: (s: State
 
   const upd = (i: number, c: Partial<Choice>) => setChoices(choices.map((x, k) => (k === i ? { ...x, ...c } : x)));
 
+  const sepName = p.delimiter === ',' ? 'Comma' : p.delimiter === ';' ? 'Semicolon' : p.delimiter === '\t' ? 'Tab' : p.delimiter === '|' ? 'Bar' : p.delimiter;
   return (
-    <main className="importview pad" aria-labelledby="imp-title">
-      <h1 id="imp-title">Import {baseName(p.path)}</h1>
-      <p>
-        {p.rows} rows and {p.columns.length} columns, read as {p.format.toUpperCase()}
-        {p.encoding ? `, ${p.encoding}` : ''}
-        {p.delimiter ? `, separated by ${p.delimiter === '\t' ? 'tabs' : `"${p.delimiter}"`}` : ''}. The original file is copied into the project, stored read-only, and never changed.
-      </p>
+    <main className="importview" aria-labelledby="imp-title">
+      <header className="pagehead">
+        <img src={icon} alt="" width={40} height={40} />
+        <div className="grow">
+          <h1 id="imp-title">New project</h1>
+          <p className="muted">Confirm how the data file should be read.</p>
+        </div>
+        <button type="button" onClick={props.onCancel}>
+          Cancel
+        </button>
+      </header>
+      <div className="pagebody">
+      <div className="row gap wrap between">
+        <h2 className="filename">{baseName(p.path)}</h2>
+        <span className="chip ok-chip with-icon">
+          <Icon name="source-locked" />
+          Original kept read-only
+        </span>
+      </div>
+      <dl className="stats">
+        <div className="stat">
+          <dt>Rows</dt>
+          <dd>{p.rows}</dd>
+        </div>
+        <div className="stat">
+          <dt>Columns</dt>
+          <dd>{p.columns.length}</dd>
+        </div>
+        <div className="stat">
+          <dt>Format</dt>
+          <dd>{p.format.toUpperCase()}</dd>
+        </div>
+        {p.delimiter && (
+          <div className="stat">
+            <dt>Separator</dt>
+            <dd>{sepName}</dd>
+          </div>
+        )}
+        {p.encoding && (
+          <div className="stat">
+            <dt>Encoding</dt>
+            <dd>{p.encoding}</dd>
+          </div>
+        )}
+      </dl>
+      <p className="muted">The original file is copied into the project, stored read-only, and never changed.</p>
       {p.notes.map((n) => (
         <p key={n} className="note">
           {n}
         </p>
       ))}
-      <fieldset className="row gap wrap">
+      <fieldset className="row gap wrap card-fieldset">
         <legend>How the file is read</legend>
         {p.format === 'csv' && (
           <>
@@ -127,17 +169,18 @@ export function ImportView(props: { initial: ImportPreview; onCreated: (s: State
           </button>
         )}
       </fieldset>
+      <h2 id="imp-cols">Confirm each variable</h2>
+      <p className="muted">Check the type, level and identifier role of each column. These choices can be changed later in the dictionary.</p>
       <div className="tablewrap">
-        <table className="compact importtable">
-          <caption>Columns: confirm or change the type, level and role of each</caption>
+        <table className="datatable importtable" aria-labelledby="imp-cols">
           <thead>
             <tr>
-              <th scope="col">Column</th>
-              <th scope="col">Label</th>
+              <th scope="col">Variable</th>
+              {p.columns.some((g) => g.label) && <th scope="col">Label</th>}
               <th scope="col">Type</th>
               <th scope="col">Level</th>
               <th scope="col">Identifier</th>
-              <th scope="col">Why</th>
+              <th scope="col">Reason</th>
               <th scope="col">First values</th>
             </tr>
           </thead>
@@ -149,7 +192,7 @@ export function ImportView(props: { initial: ImportPreview; onCreated: (s: State
                   <th scope="row" className="mono">
                     {c.name}
                   </th>
-                  <td>{g.label}</td>
+                  {p.columns.some((g) => g.label) && <td>{g.label}</td>}
                   <td>
                     <select aria-label={`Type of ${c.name}`} value={c.varType} onChange={(e) => upd(i, { varType: e.target.value as Choice['varType'], dateFormat: e.target.value === 'date' ? (c.dateFormat ?? g.dateFormatHint) : undefined })}>
                       <option value="numeric">Numeric</option>
@@ -188,7 +231,7 @@ export function ImportView(props: { initial: ImportPreview; onCreated: (s: State
           </tbody>
         </table>
       </div>
-      <fieldset className="row gap wrap">
+      <fieldset className="row gap wrap card-fieldset">
         <legend>Project</legend>
         <label className="field">
           <span>Name</span>
@@ -202,19 +245,20 @@ export function ImportView(props: { initial: ImportPreview; onCreated: (s: State
           Choose folder
         </button>
       </fieldset>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="row gap">
+      </div>
+      <footer className="footbar">
+        {error ? (
+          <p className="error grow" role="alert">
+            <Icon name="status-error" /> {error}
+          </p>
+        ) : (
+          <p className="muted grow">Type guesses need your confirmation. The source file is never overwritten.</p>
+        )}
         <button type="button" className="primary" onClick={create} disabled={busy}>
+          <Icon name="project-new" />
           Create project
         </button>
-        <button type="button" onClick={props.onCancel}>
-          Cancel
-        </button>
-      </div>
+      </footer>
     </main>
   );
 }

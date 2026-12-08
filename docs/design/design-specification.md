@@ -1,6 +1,6 @@
 # Prism Codebook: visual design proposal
 
-Adopted on 2026-12-08 with app-icon direction 02, Graphite tile (decision 63 in `docs/DECISIONS.md`). Only the parts the program uses are kept here: the palette, the contrast measurements, the screen descriptions and two mock-ups of the Data tab.
+Adopted on 2026-12-08 with app-icon direction 02, Graphite tile (decision 63 in `docs/DECISIONS.md`). Only the parts the program uses are kept here: the palette, the contrast measurements, the screen descriptions and two mock-ups of the Data tab. Since decision 64 the colours follow the other Prism tools (navy title strip, violet accent) rather than the blue palette below; the state meanings, icons and layouts described here still apply, and `app/ui/src/styles.css` holds the colours in use.
 
 Prepared for Jason Wrench. December 8, 2026.
 

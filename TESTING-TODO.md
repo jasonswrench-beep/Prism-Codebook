@@ -18,7 +18,7 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 - [ ] Use a dictionary template on the screen (Recipe tab). Tried in a browser through the development bridge (2026-12-08): a CSV template with a `*` row, a rename and a part that does not fit showed its plan and added 7 steps as one recipe version. Still to try: save the current dictionary as a template, edit it in a spreadsheet with a `*` row and a few renames, read it back as CSV and as Excel, and use another project's dictionary `.json`. The commands are covered by the acceptance test.
 - [ ] Link a real scale saved by Prism Survey (not only the synthetic `tests/fixtures/trust.pscale`), including one with a recode table, a semantic differential and items only suggested for reversal, and check the plan against the scale's published scoring.
 
-- [ ] Look at the new app icon (direction 02, Graphite tile) in the Windows taskbar, the Start menu and the installer at 16, 24, 32 and 48 px, and check the new colours and icons on every screen in light and dark mode. The Data and Recipe tabs and the start screen were checked in a browser on 2026-12-08.
+- [ ] Look at the new app icon (direction 02, Graphite tile) in the Windows taskbar, the Start menu and the installer at 16, 24, 32 and 48 px, and check the new colours and icons on every screen in light and dark mode. The Data and Recipe tabs and the start screen were checked in a browser on 2026-12-08; after the change to the suite's colours (decision 64), the import screen and every tab were checked in a browser the same day (Export in light and dark mode), but not yet in the window. Try Export selected in the window, where the folder is chosen with the system dialog.
 
 ## Needs a Mac
 

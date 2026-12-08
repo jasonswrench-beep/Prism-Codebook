@@ -3,7 +3,9 @@
 
 import { useEffect, useState } from 'react';
 import { call, errorText } from './bridge';
-import type { FileProfile, State } from './types';
+import type { FileProfile, State, VarProfile } from './types';
+import { Icon } from './Icon';
+import { fmt } from './util';
 
 export function ProfileView({ state }: { state: State }) {
   const [p, setP] = useState<FileProfile | null>(null);
@@ -20,42 +22,108 @@ export function ProfileView({ state }: { state: State }) {
   if (!p) return <p className="pad muted">Building the profile…</p>;
   const withMissing = p.variables.filter((v) => v.valid < v.rows);
   const oor = p.variables.filter((v) => v.outOfRange.length > 0);
+  const findings = oor.length + p.duplicateRows.length + p.duplicateIds.length + p.identifiers.length;
+  const parts = [
+    oor.length && `${count(oor.length, 'variable', 'variables')} with values outside the declared options`,
+    p.duplicateRows.length && count(p.duplicateRows.length, 'group of identical rows', 'groups of identical rows'),
+    p.duplicateIds.length && count(p.duplicateIds.length, 'repeated identifier', 'repeated identifiers'),
+    p.identifiers.length && count(p.identifiers.length, 'possible identifier', 'possible identifiers'),
+  ].filter(Boolean);
   return (
-    <main className="pad profileview" aria-labelledby="pv-title">
-      <h1 id="pv-title">Profile of the current dataset</h1>
-      <p>
-        {p.rows} rows, {p.variables.length} variables. {withMissing.length} variables have missing values.
-      </p>
-      <h2>Missing values by variable</h2>
+    <main className="view profileview" aria-labelledby="pv-title">
+      <div className="viewhead">
+        <div>
+          <h1 id="pv-title">Profile</h1>
+          <p className="muted">Check completeness, distributions and unusual values in the current dataset.</p>
+        </div>
+      </div>
+      <dl className="stats">
+        <div className="stat">
+          <dt>Rows</dt>
+          <dd>{p.rows}</dd>
+        </div>
+        <div className="stat">
+          <dt>Variables</dt>
+          <dd>{p.variables.length}</dd>
+        </div>
+        <div className="stat">
+          <dt>With missing values</dt>
+          <dd>{withMissing.length}</dd>
+        </div>
+        <div className="stat">
+          <dt>Findings to review</dt>
+          <dd>{findings}</dd>
+        </div>
+      </dl>
+      {findings > 0 ? (
+        <div className="banner warn">
+          <Icon name="status-warn" />
+          <div>
+            <strong>Review {findings === 1 ? 'one finding' : `${findings} findings`} before exporting.</strong>
+            <p>{parts.join('; ')}. Each is listed below; nothing here changes the data.</p>
+          </div>
+        </div>
+      ) : (
+        <div className="banner ok">
+          <Icon name="status-ok" />
+          <div>
+            <strong>Nothing to review.</strong>
+            <p>No values outside the declared options, no repeated rows or identifiers, and no possible identifiers were found.</p>
+          </div>
+        </div>
+      )}
       <div className="tablewrap">
-        <table className="compact">
-          <caption className="sr-only">Missing values by variable</caption>
+        <table className="datatable" aria-labelledby="pv-vars">
+          <caption id="pv-vars" className="sr-only">
+            Every variable: valid, declared missing and empty values, mean, SD, range and a check
+          </caption>
           <thead>
             <tr>
               <th scope="col">Variable</th>
-              <th scope="col">Valid</th>
-              <th scope="col">Declared missing</th>
-              <th scope="col">System missing</th>
-              <th scope="col">Distinct</th>
+              <th scope="col" className="num">Valid</th>
+              <th scope="col" className="num">Decl.</th>
+              <th scope="col" className="num">Empty</th>
+              <th scope="col" className="num">Distinct</th>
+              <th scope="col" className="num">Mean</th>
+              <th scope="col" className="num">SD</th>
+              <th scope="col" className="num">Range</th>
+              <th scope="col">Distribution</th>
+              <th scope="col">Check</th>
             </tr>
           </thead>
           <tbody>
-            {p.variables.map((v) => (
-              <tr key={v.id}>
-                <th scope="row" className="mono">
-                  {v.name}
-                </th>
-                <td>{v.valid}</td>
-                <td>{v.declaredMissing || ''}</td>
-                <td>{v.systemMissing || ''}</td>
-                <td>{v.distinct}</td>
-              </tr>
-            ))}
+            {p.variables.map((v) => {
+              const c = check(v);
+              return (
+                <tr key={v.id}>
+                  <th scope="row" className="mono">
+                    {v.name}
+                  </th>
+                  <td className="num">{v.valid}</td>
+                  <td className="num">{v.declaredMissing}</td>
+                  <td className="num">{v.systemMissing}</td>
+                  <td className="num">{v.distinct}</td>
+                  <td className="num">{v.summary ? fmt(v.summary.mean, 2) : 'n/a'}</td>
+                  <td className="num">{v.summary?.sd != null ? fmt(v.summary.sd, 2) : 'n/a'}</td>
+                  <td className="num">{v.summary ? `${fmt(v.summary.min, 2)} to ${fmt(v.summary.max, 2)}` : 'n/a'}</td>
+                  <td>
+                    <Spark v={v} />
+                  </td>
+                  <td>
+                    <span className={`with-icon ${c.warn ? 'warn-text' : 'ok-text'}`}>
+                      <Icon name={c.warn ? 'status-warn' : 'status-ok'} />
+                      {c.text}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
+      <p className="small muted">Sample SD. Declared missing and empty values are left out of the mean, SD and range. The distribution is drawn from the counts of up to twelve valid values; the Data tab lists them in full.</p>
       <h2>Missing values by respondent</h2>
-      <table className="compact narrow">
+      <table className="datatable narrow">
         <caption className="sr-only">Rows by number of missing values</caption>
         <thead>
           <tr>
@@ -76,7 +144,7 @@ export function ProfileView({ state }: { state: State }) {
         <>
           <h2>Most common missingness patterns</h2>
           <p className="small muted">One mark per variable with missing values, in this order: {p.patternVars.join(', ')}. x is missing (either kind), a dot is answered.</p>
-          <table className="compact narrow">
+          <table className="datatable narrow">
             <thead>
               <tr>
                 <th scope="col">Pattern</th>
@@ -129,7 +197,7 @@ export function ProfileView({ state }: { state: State }) {
       {p.identifiers.length === 0 ? (
         <p>None found.</p>
       ) : (
-        <table className="compact">
+        <table className="datatable">
           <caption className="sr-only">Possible identifiers</caption>
           <thead>
             <tr>
@@ -157,7 +225,33 @@ export function ProfileView({ state }: { state: State }) {
   );
 }
 
+function check(v: VarProfile): { text: string; warn: boolean } {
+  if (v.outOfRange.length) return { text: 'Outside the options', warn: true };
+  if (v.declaredMissing && v.systemMissing) return { text: 'Declared and empty', warn: true };
+  if (v.declaredMissing) return { text: 'Declared missing', warn: true };
+  if (v.systemMissing) return { text: 'Empty values', warn: true };
+  return { text: 'Complete', warn: false };
+}
+
+/** A small bar chart of the valid values' counts; decorative, since the counts are in the Data tab and its text alternative. */
+function Spark({ v }: { v: VarProfile }) {
+  const valid = v.freqs.filter((f) => f.kind === 'valid');
+  if (valid.length === 0 || valid.length > 12) return <span className="muted small">{valid.length > 12 ? `${v.distinct} values` : 'none'}</span>;
+  const max = Math.max(...valid.map((f) => f.count));
+  return (
+    <span className="spark" role="img" aria-label={v.chartText}>
+      {valid.map((f) => (
+        <span key={f.value} style={{ height: `${Math.max(2, (f.count / max) * 16)}px` }} />
+      ))}
+    </span>
+  );
+}
+
 function describePattern(p: string, vars: string[]): string {
   const missing = vars.filter((_, i) => p[i] === 'x');
   return missing.length ? `Missing: ${missing.join(', ')}` : 'Nothing missing';
+}
+
+function count(n: number, one: string, many: string) {
+  return `${n} ${n === 1 ? one : many}`;
 }

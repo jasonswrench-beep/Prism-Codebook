@@ -4,9 +4,69 @@
 
 import { useState } from 'react';
 import { call, errorText, pickFolder } from './bridge';
+import { Icon, stepIcon } from './Icon';
 import { Inline } from './Inline';
+import { KINDS } from './StepBuilder';
+import emptyWaves from './assets/illustrations/empty-waves.svg?raw';
 import type { Decisions, ReplayState, State, StepKind } from './types';
 import { baseName } from './ImportView';
+
+export function ReplayStart(props: { state: State; busy: boolean; onStart: (withRecipe: boolean) => void }) {
+  const steps = props.state.recipe.steps;
+  const kinds = [...new Set(steps.map((s) => s.step.type))];
+  return (
+    <main className="view" aria-labelledby="rs-title">
+      <div className="viewhead">
+        <div>
+          <h1 id="rs-title">Replay</h1>
+          <p className="muted">Run this project's recipe on the next data file. Every step either reproduces or the replay stops and shows what changed.</p>
+        </div>
+      </div>
+      <section className="panelcard" aria-labelledby="rs-recipe">
+        <h2 id="rs-recipe">Recipe version {props.state.recipe.version}</h2>
+        <dl className="stats">
+          <div className="stat">
+            <dt>Steps</dt>
+            <dd>{steps.length}</dd>
+          </div>
+          <div className="stat">
+            <dt>Variables</dt>
+            <dd>{props.state.variables.length}</dd>
+          </div>
+          <div className="stat">
+            <dt>Waves so far</dt>
+            <dd>{props.state.sources.length}</dd>
+          </div>
+        </dl>
+        {kinds.length > 0 && (
+          <ul className="kindlist">
+            {kinds.map((k) => (
+              <li key={k}>
+                <Icon name={stepIcon(k)} />
+                {steps.filter((s) => s.step.type === k).length} × {KINDS.find((x) => x.type === k)?.label ?? k}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <div className="empty">
+        <span className="illustration" aria-hidden="true" dangerouslySetInnerHTML={{ __html: emptyWaves }} />
+        <h2>Choose the next data file</h2>
+        <p className="muted">The file is read with the same settings and matched to the recipe's variables by name. Nothing is changed until you accept the replay.</p>
+        <div className="row gap centered">
+          <button type="button" className="primary" disabled={props.busy} onClick={() => props.onStart(false)}>
+            <Icon name="file-add" />
+            Choose the data file
+          </button>
+          <button type="button" disabled={props.busy} onClick={() => props.onStart(true)}>
+            <Icon name="template" />
+            Use a recipe from another project
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
 
 export function ReplayView(props: { replay: ReplayState; state: State | null; onReplay: (r: ReplayState | null) => void; onState: (s: State, m?: string) => void }) {
   const r = props.replay;
@@ -49,20 +109,27 @@ export function ReplayView(props: { replay: ReplayState; state: State | null; on
   const name = (id: string) => props.state?.variables.find((v) => v.id === id)?.name ?? id;
 
   return (
-    <main className="pad replayview" aria-labelledby="rp-title">
-      <h1 id="rp-title">
-        Replay of recipe version {r.recipeVersion} on {baseName(r.path)}
-      </h1>
-      <p role="status" className={r.complete ? 'ok' : 'warn'}>
+    <main className="view replayview" aria-labelledby="rp-title">
+      <div className="viewhead">
+        <div>
+          <h1 id="rp-title">Replay</h1>
+          <p className="muted">
+            Recipe version {r.recipeVersion} on <span className="filename">{baseName(r.path)}</span>
+          </p>
+        </div>
+      </div>
+      <p role="status" className={`banner ${r.complete ? 'ok' : 'warn'}`}>
+        <Icon name={r.complete ? 'status-ok' : 'status-warn'} />
         {r.complete ? `Every step was reproduced or decided. The result has ${r.rows} rows.` : `Stopped at step ${r.stoppedAt}: its inputs no longer match. Decide below, then the replay runs again.`}
       </p>
       {error && (
-        <p className="error" role="alert">
+        <p className="banner error" role="alert">
+          <Icon name="status-error" />
           {error}
         </p>
       )}
       {(r.run.import.unmatched.length > 0 || r.run.import.newColumns.length > 0 || r.run.import.typeChanges.length > 0) && (
-        <section>
+        <section className="panelcard">
           <h2>Columns</h2>
           {r.run.import.unmatched.map((u) => (
             <div key={u.id} className="decision">
@@ -90,7 +157,7 @@ export function ReplayView(props: { replay: ReplayState; state: State | null; on
             </div>
           ))}
           {r.run.import.typeChanges.map((t) => (
-            <p key={t.id} className="warn">
+            <p key={t.id} className="warn-text">
               Column <span className="mono">{t.column}</span> was {t.expected} and now reads as {t.found} (for example {t.examples.join(', ')}).
             </p>
           ))}
@@ -118,14 +185,14 @@ export function ReplayView(props: { replay: ReplayState; state: State | null; on
           return (
             <li key={s.id} className={`step res-${log?.result ?? 'notRun'}`}>
               <h3>
-                {s.title} <span className="muted small">step {s.id}</span> <span className={`badge b-${log?.result}`}>{label(log?.result)}</span>
+                <Icon name={stepIcon(s.step.type)} /> {s.title} <span className="muted small">step {s.id}</span> <span className={`badge b-${log?.result}`}>{label(log?.result)}</span>
               </h3>
               <p><Inline text={s.description} /></p>
               {log?.result === 'reproduced' && <p className="small"><Inline text={log.outcome?.summary} /></p>}
               {log?.result === 'failed' && <p className="error">{log.error}</p>}
               {log?.result === 'skipped' && <p className="small">Skipped{log.reason ? `: ${log.reason}` : ''}.</p>}
               {log?.result === 'stopped' && (
-                <table className="compact">
+                <table className="datatable">
                   <caption>What changed</caption>
                   <thead>
                     <tr>
@@ -168,8 +235,9 @@ export function ReplayView(props: { replay: ReplayState; state: State | null; on
           );
         })}
       </ol>
-      <div className="row gap">
+      <div className="footbar row gap">
         <button type="button" className="primary" disabled={!r.complete || busy} aria-describedby={r.complete ? undefined : 'accept-why'} onClick={accept}>
+          <Icon name="apply" />
           {r.fromProject ? 'Accept: make this file the active source' : 'Accept and make a project'}
         </button>
         <button

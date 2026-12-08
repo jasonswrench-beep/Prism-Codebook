@@ -1,27 +1,35 @@
 :root {
-  /* Palette from the design proposal of 2026-12-08 (docs/design/tokens.css); contrast pairs in docs/design/contrast-report.csv. */
-  --bg: #f6f7f9;
+  /* The Prism suite's colours, as Prism Survey 1.0 and Prism Statistics have them (decision 64): a navy title strip
+     with the spectrum line under it, white panels on a pale violet wash, navy text and a violet accent. The design
+     proposal's states (amber declared missing, grey empty cells, red errors, green success) keep their meaning. */
+  --navy: #151a3d;
+  --navy-fg: #ffffff;
+  --navy-soft: #d9dcf2;
+  --spectrum: linear-gradient(90deg, #22c7ee, #3d7bf2, #7c5cf0, #e04fb3, #ff7a59, #ffb23e);
+  --bg: #f5f4fb;
   --panel: #ffffff;
-  --text: #1b1f24;
-  --muted: #515d6d;
-  --line: #d4d8de;
-  --control: #778393;
-  --accent: #3b4fc4;
+  --text: #151a3d;
+  --muted: #565c80;
+  --line: #e3e2f0;
+  --control: #8a8fb0;
+  --accent: #6555c4;
+  --accent-ink: #4e3fb0;
   --accent-text: #ffffff;
-  --accent-bg: #eef0ff;
-  --focus: #223dbc;
-  --warn-bg: #fff2cf;
-  --warn-text: #815300;
-  --error: #b32636;
+  --accent-bg: #edeafb;
+  --hover: #f1effa;
+  --focus: #4e3fb0;
+  --warn-bg: #fff4e5;
+  --warn-text: #8a4b00;
+  --error: #9b1c34;
   --error-bg: #fdecef;
-  --ok: #1d6d49;
-  --ok-bg: #e7f3ec;
-  --note-bg: #eef0ff;
-  --note-fg: #2f3fa3;
-  --decl-bg: #fff2cf;
-  --decl-fg: #815300;
-  --sys-bg: #eaedf1;
-  --sel: #e8ecff;
+  --ok: #17663a;
+  --ok-bg: #e8f6ee;
+  --note-bg: #eaf2fe;
+  --note-fg: #1f4fb8;
+  --decl-bg: #fff4e5;
+  --decl-fg: #8a4b00;
+  --sys-bg: #ecebf4;
+  --sel: #edeafb;
   font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   font-size: 14px;
   color: var(--text);
@@ -30,28 +38,32 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #17191d;
-    --panel: #20232a;
-    --text: #f1f3f7;
-    --muted: #b7bfcc;
-    --line: #414854;
-    --control: #8994a5;
-    --accent: #a4b0ff;
-    --accent-text: #10131a;
-    --accent-bg: #2c345c;
-    --focus: #b9c3ff;
-    --warn-bg: #43351d;
-    --warn-text: #ffd17b;
-    --error: #ffb3bd;
-    --error-bg: #45282f;
-    --ok: #8fe0b5;
-    --ok-bg: #203d30;
-    --note-bg: #2c345c;
-    --note-fg: #c3cdff;
-    --decl-bg: #43351d;
-    --decl-fg: #ffd17b;
-    --sys-bg: #343a44;
-    --sel: #303a60;
+    --navy: #0b0f2b;
+    --navy-soft: #c9cdea;
+    --bg: #14162a;
+    --panel: #1d2036;
+    --text: #e8eaf4;
+    --muted: #b0b5d0;
+    --line: #33385a;
+    --control: #8f94b3;
+    --accent: #a594ff;
+    --accent-ink: #c9bfff;
+    --accent-text: #14102b;
+    --accent-bg: #2f2a5c;
+    --hover: #262a45;
+    --focus: #c9bfff;
+    --warn-bg: #3d3210;
+    --warn-text: #ffe9a3;
+    --error: #ff9bb4;
+    --error-bg: #3b1520;
+    --ok: #9fe0b8;
+    --ok-bg: #12321f;
+    --note-bg: #14283f;
+    --note-fg: #b9d4ff;
+    --decl-bg: #3d3210;
+    --decl-fg: #ffe9a3;
+    --sys-bg: #262a45;
+    --sel: #2f2a5c;
   }
 }
 
@@ -154,6 +166,10 @@ button {
 }
 button:hover:not(:disabled) {
   border-color: var(--accent);
+  background: var(--hover);
+}
+button.primary:hover:not(:disabled) {
+  background: var(--accent-ink);
 }
 button:disabled {
   opacity: 0.5;
@@ -172,7 +188,7 @@ button.link {
   display: inline;
   border: none;
   background: none;
-  color: var(--accent);
+  color: var(--accent-ink);
   padding: 0;
   text-decoration: underline;
 }
@@ -292,9 +308,30 @@ button.start-card strong {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.45rem 0.9rem;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
+  min-height: 52px;
+  padding: 0.4rem 0.9rem;
+  background: var(--navy);
+  color: var(--navy-fg);
+  border-bottom: 2px solid transparent;
+  border-image: var(--spectrum) 1;
+}
+.topbar .muted {
+  color: var(--navy-soft);
+}
+.topbar .preserved {
+  color: var(--navy-soft);
+}
+.topbar button {
+  background: transparent;
+  color: var(--navy-fg);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+.topbar button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.7);
+}
+.topbar :focus-visible {
+  outline-color: #ffffff;
 }
 .topbar .title {
   display: flex;
@@ -325,7 +362,7 @@ button.start-card strong {
 .tabs [role='tab'][aria-selected='true'] {
   border-bottom-color: var(--accent);
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 .tabpanel {
@@ -521,7 +558,7 @@ ul.facts {
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
-.grow {
+.grid .grow {
   position: absolute;
   left: 0;
   display: flex;
@@ -803,4 +840,313 @@ ol.steps > li.step {
 }
 .card {
   background: var(--panel);
+}
+
+/* Shared pieces of the reworked screens (design proposal of 2026-12-08, in the suite's colours). */
+.between {
+  justify-content: space-between;
+}
+.pagehead {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.6rem 1.25rem;
+  background: var(--navy);
+  color: var(--navy-fg);
+  border-bottom: 2px solid transparent;
+  border-image: var(--spectrum) 1;
+}
+.pagehead .muted {
+  color: var(--navy-soft);
+}
+.pagehead button {
+  background: transparent;
+  color: var(--navy-fg);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+.pagehead button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.7);
+}
+.pagehead :focus-visible {
+  outline-color: #ffffff;
+}
+.pagehead h1 {
+  margin: 0;
+  font-size: 1.3rem;
+}
+.pagehead p {
+  margin: 0.1rem 0 0;
+}
+.pagebody {
+  padding: 1rem 1.5rem 1.5rem;
+}
+.view {
+  padding: 1.1rem 1.5rem 1.5rem;
+  max-width: 72rem;
+}
+.viewhead {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.viewhead h1 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+.viewhead p {
+  margin: 0.15rem 0 0;
+}
+.filename {
+  margin: 0.2rem 0;
+  font-size: 1.4rem;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.86rem;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+}
+.chip.ok-chip {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.chip.warn-chip {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+dl.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.9rem;
+  margin: 0.9rem 0;
+}
+.stat {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.8rem 1rem;
+}
+.stat dt {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.stat dd {
+  margin: 0.3rem 0 0;
+  font-size: 1.45rem;
+  font-weight: 700;
+}
+.panelcard,
+fieldset.card-fieldset {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.9rem 1.1rem 1rem;
+  margin: 0 0 1rem;
+}
+.panelcard h2,
+.panelcard h3 {
+  margin-top: 0;
+}
+fieldset.card-fieldset legend {
+  font-weight: 600;
+  padding: 0 0.3rem;
+}
+table.datatable {
+  width: 100%;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+}
+table.datatable th,
+table.datatable td {
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--line);
+}
+table.datatable thead th {
+  background: var(--hover);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+table.datatable tbody tr:last-child > * {
+  border-bottom: none;
+}
+table.datatable tbody th {
+  font-weight: 500;
+}
+table.datatable td.num,
+table.datatable th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+table.datatable tr.flagged > * {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+table.datatable tr.current > * {
+  background: var(--sel);
+}
+.banner {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin: 0 0 1rem;
+}
+.banner .icon {
+  margin-top: 0.15rem;
+}
+.banner p {
+  margin: 0.1rem 0 0;
+}
+.banner.warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.banner.ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-weight: normal;
+}
+.banner.error {
+  background: var(--error-bg);
+  color: var(--error);
+}
+.footbar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1.5rem;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.footbar p {
+  margin: 0;
+}
+.spark {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+}
+.spark span {
+  width: 5px;
+  background: var(--accent);
+  border-radius: 1px;
+  min-height: 2px;
+}
+.importview {
+  display: flex;
+  flex-direction: column;
+}
+.importview .pagebody {
+  flex: 1;
+}
+.warn-text {
+  color: var(--warn-text);
+}
+.ok-text {
+  color: var(--ok);
+}
+table.datatable.narrow {
+  width: auto;
+  min-width: 18rem;
+}
+ul.wavecards {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 0.9rem;
+}
+.wavecard {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.8rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.wavecard.active {
+  border-color: var(--accent);
+}
+.wavecard .wavename {
+  font-weight: 600;
+  font-size: 1.05rem;
+}
+.wavecard .wavename .icon {
+  color: var(--accent);
+}
+table.datatable caption {
+  caption-side: top;
+  text-align: left;
+  padding: 0.6rem 0.7rem;
+  font-weight: normal;
+  color: var(--muted);
+}
+.checkgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.35rem 1.5rem;
+  margin: 0.4rem 0;
+}
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 28px;
+}
+.exportview .field input {
+  width: 100%;
+}
+ul.kindlist {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+ul.kindlist li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-size: 0.9em;
+}
+.row.centered {
+  justify-content: center;
+}
+.destrow {
+  align-items: flex-end;
+}
+.destrow .field.grow {
+  flex: 1;
+}
+.viewhead .filename {
+  font-size: inherit;
 }
