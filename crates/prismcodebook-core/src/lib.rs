@@ -15,6 +15,7 @@ pub mod pdf;
 pub mod profile;
 pub mod pscale;
 pub mod rcode;
+pub mod share;
 pub mod report;
 pub mod model;
 pub mod recipe;

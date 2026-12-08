@@ -10,10 +10,11 @@ import { ImportView, baseName } from './ImportView';
 import { ProfileView } from './ProfileView';
 import { RecipeView } from './RecipeView';
 import { ReplayView } from './ReplayView';
+import { ShareView } from './ShareView';
 import type { ImportPreview, ReplayState, State } from './types';
 import icon from './assets/icon.svg';
 
-type Tab = 'data' | 'recipe' | 'profile' | 'export' | 'replay';
+type Tab = 'data' | 'recipe' | 'profile' | 'export' | 'share' | 'replay';
 const DATA_EXT = ['csv', 'txt', 'tsv', 'xlsx', 'xls', 'xlsm', 'ods', 'sav', 'zsav'];
 
 export function App() {
@@ -127,6 +128,7 @@ export function App() {
     { id: 'recipe', label: `Recipe (${state.recipe.steps.length})` },
     { id: 'profile', label: 'Profile' },
     { id: 'export', label: 'Export' },
+    { id: 'share', label: 'Share' },
     ...(replay ? [{ id: 'replay' as Tab, label: 'Replay' }] : []),
   ];
 
@@ -158,6 +160,7 @@ export function App() {
         {tab === 'recipe' && <RecipeView state={state} onState={onState} />}
         {tab === 'profile' && <ProfileView state={state} />}
         {tab === 'export' && <ExportView state={state} onMessage={setMessage} onError={setError} />}
+        {tab === 'share' && <ShareView state={state} onMessage={setMessage} />}
         {tab === 'replay' && replay && (
           <ReplayView
             replay={replay}

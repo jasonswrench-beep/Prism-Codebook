@@ -29,6 +29,9 @@
 //!   scale.read { path, stem? }                                              -> ScaleRead
 //!   scale.plan { path, mapping, options? }                                  -> Plan
 //!   scale.apply { path, mapping, options? }                                 -> { added, notes, state }
+//!   share.suggest { k? }                                                    -> { suggestions, disclosure, k }
+//!   share.preview { spec, quasi?, k? }                                      -> { record, disclosure }
+//!   share.export { spec, name, quasi?, k? }                                 -> { folder, files, linkFile? }
 
 pub mod project;
 
@@ -37,6 +40,7 @@ use prismcodebook_core::formula;
 use prismcodebook_core::model::*;
 use prismcodebook_core::profile;
 use prismcodebook_core::pscale;
+use prismcodebook_core::share;
 use prismcodebook_core::recipe::{self, cell_text, describe_step, Decisions, Recipe, Run};
 use prismcodebook_core::report::{self, ReplayReport};
 use prismcodebook_core::steps::{describe_missing, StepKind};
@@ -237,6 +241,18 @@ impl Api {
                 Ok(serde_json::to_value(plan).unwrap())
             }
             "scale.apply" => self.scale_apply(&a),
+            "share.suggest" => {
+                let ds = &self.l()?.ds;
+                let k = a.get("k").and_then(|v| v.as_u64()).unwrap_or(share::DEFAULT_K as u64) as usize;
+                let suggestions = share::suggest(ds);
+                let quasi: Vec<String> = suggestions.iter().filter(|s| s.quasi).map(|s| s.var.clone()).collect();
+                Ok(json!({ "suggestions": suggestions, "disclosure": share::disclosure(ds, Some(&quasi), k), "k": k }))
+            }
+            "share.preview" => {
+                let (copy, record, _, quasi, k) = self.share_copy(&a)?;
+                Ok(json!({ "record": record, "disclosure": share::disclosure(&copy, Some(&quasi), k) }))
+            }
+            "share.export" => self.share_export(&a),
             _ => Err(ApiError::new("unknown", format!("there is no command `{}`", cmd))),
         }
     }
@@ -362,6 +378,82 @@ impl Api {
         l.project.save_recipe()?;
         self.rerun()?;
         Ok(json!({ "added": added, "notes": plan.notes, "state": self.state()? }))
+    }
+
+    /// The project's private key for codes that replace identifiers, made the first time it is needed. It stays in
+    /// the project's `private` folder and is never part of a shareable copy.
+    fn share_key(&self) -> R<Vec<u8>> {
+        let l = self.l()?;
+        let path = l.project.folder.join("private").join("share-key.txt");
+        if let Ok(t) = std::fs::read_to_string(&path) {
+            let t = t.trim();
+            if t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Ok((0..32).map(|i| u8::from_str_radix(&t[2 * i..2 * i + 2], 16).unwrap()).collect());
+            }
+            return Err(ApiError::new("share", format!("{} is not a key this version can read; move it aside to make a new one (codes will then differ from earlier copies)", path.display())));
+        }
+        let key = fresh_key();
+        write_text(&path, &key.iter().map(|b| format!("{:02x}", b)).collect::<String>())?;
+        Ok(key)
+    }
+
+    /// The shareable copy for a request, with its masking record, link list, quasi-identifiers and k.
+    fn share_copy(&self, a: &Value) -> R<(Dataset, share::MaskRecord, Vec<share::Link>, Vec<String>, usize)> {
+        let spec: share::ShareSpec = serde_json::from_value(a.get("spec").cloned().unwrap_or(json!({}))).map_err(|e| ApiError::new("args", format!("the sharing settings could not be read: {}", e)))?;
+        let k = a.get("k").and_then(|v| v.as_u64()).unwrap_or(share::DEFAULT_K as u64) as usize;
+        let key = self.share_key()?;
+        let ds = &self.l()?.ds;
+        let (copy, record, links) = share::apply(ds, &spec, &key).map_err(|e| ApiError::new("share", e))?;
+        let quasi: Vec<String> = match a.get("quasi").and_then(|q| q.as_array()) {
+            Some(q) => q.iter().filter_map(|x| x.as_str().map(String::from)).filter(|id| copy.col(id).is_some()).collect(),
+            None => copy.columns.iter().filter(|c| share::quasi_reason(&c.var).is_some()).map(|c| c.var.id.clone()).collect(),
+        };
+        Ok((copy, record, links, quasi, k))
+    }
+
+    fn share_export(&self, a: &Value) -> R<Value> {
+        let raw_name = opt_s(a, "name").unwrap_or_else(|| "shareable".into());
+        let name: String = raw_name.trim().chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+        if name.is_empty() {
+            return Err(ApiError::new("args", "the copy needs a name"));
+        }
+        let (copy, record, links, quasi, k) = self.share_copy(a)?;
+        let l = self.l()?;
+        let folder = l.project.folder.join("shares").join(&name);
+        if folder.exists() {
+            return Err(ApiError::new("share", format!("a shareable copy named {} already exists; choose another name", name)));
+        }
+        let stamp = now();
+        let prov = self.provenance()?;
+        let src = share::ShareSource { project: l.project.file.name.clone(), source_file: prov.source_file.clone(), source_sha256: prov.source_sha256.clone(), recipe_version: prov.recipe_version, created: stamp.clone() };
+        let mut files = Vec::new();
+        let mut put = |file: &str, text: &str| -> R<()> {
+            let p = folder.join(file);
+            write_text(&p, text)?;
+            files.push(p.display().to_string());
+            Ok(())
+        };
+        put("data.csv", &export::canonical_csv(&copy))?;
+        put("data.dictionary.json", &export::dictionary_json(&export::dictionary(&copy, &prov)))?;
+        put("masking-record.md", &share::record_md(&record, &src))?;
+        put("masking-record.html", &share::record_html(&record, &src))?;
+        let d = share::disclosure(&copy, Some(&quasi), k);
+        let title = format!("Disclosure review of the shareable copy {}", name);
+        put("disclosure-report.md", &share::disclosure_md(&d, &title))?;
+        put("disclosure-report.html", &share::disclosure_html(&d, &title))?;
+        put("share-settings.json", &serde_json::to_string_pretty(&json!({ "spec": a.get("spec"), "quasi": quasi, "k": k, "created": stamp, "recipeVersion": prov.recipe_version })).unwrap())?;
+        let link_file = if links.is_empty() {
+            None
+        } else {
+            let p = l.project.folder.join("private").join(format!("links-{}.csv", name));
+            let mut t = String::from("variable,value,code\n");
+            for x in &links {
+                t.push_str(&format!("{},{},{}\n", csv_cell(&x.var), csv_cell(&x.value), csv_cell(&x.code)));
+            }
+            write_text(&p, &t)?;
+            Some(p.display().to_string())
+        };
+        Ok(json!({ "folder": folder.display().to_string(), "files": files, "linkFile": link_file }))
     }
 
     fn import_preview(&self, a: &Value) -> R<Value> {
@@ -782,6 +874,30 @@ fn apply_choices(spec: &mut ImportSpec, choices: &[ColumnChoice]) -> R<()> {
         }
     }
     Ok(())
+}
+
+fn csv_cell(s: &str) -> String {
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+/// 32 bytes no one can guess, from the operating system's per-process hash seeds, the time and the process ID.
+fn fresh_key() -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = Sha256::new();
+    for i in 0..16u64 {
+        let mut x = std::collections::hash_map::RandomState::new().build_hasher();
+        x.write_u64(i);
+        h.update(x.finish().to_le_bytes());
+    }
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    h.update(t.to_le_bytes());
+    h.update(std::process::id().to_le_bytes());
+    h.finalize().to_vec()
 }
 
 fn sidecar(path: &Path) -> PathBuf {

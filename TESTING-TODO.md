@@ -9,6 +9,7 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 - [ ] Check the dictionary web page, the cleaning report and the PDF codebook (headings, tables, bookmarks and the linked list of variables) with a screen reader.
 - [ ] Open an SPSS file written here in SPSS: labels, missing codes and ranges, measurement levels, dates and the custom attributes.
 - [ ] Open an Excel file written here: the Data, Variables and Value labels sheets.
+- [ ] Make a shareable copy from a realistic synthetic file with addresses, dates of birth and free text, and read the masking record and disclosure review as a data steward would: are the suggestions sensible, is anything missed, and is the wording clear?
 - [ ] Link a real scale saved by Prism Survey (not only the synthetic `tests/fixtures/trust.pscale`), including one with a recode table, a semantic differential and items only suggested for reversal, and check the plan against the scale's published scoring.
 
 ## Needs software not on the build computer

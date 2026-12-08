@@ -659,3 +659,14 @@ li.res-failed {
 .scalelink .field input {
   max-width: 8rem;
 }
+.shareview input.num {
+  width: 5rem;
+}
+.shareview label.inline {
+  white-space: nowrap;
+}
+.shareview label.check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}

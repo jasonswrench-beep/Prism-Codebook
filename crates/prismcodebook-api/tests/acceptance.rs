@@ -546,3 +546,61 @@ fn a_prism_survey_scale_labels_reverses_and_scores_its_items() {
     let rs = call(&mut api, "replay.start", json!({ "path": fixture("wave2.csv") }));
     assert!(rs["stoppedAt"].is_null(), "{}", rs);
 }
+
+#[test]
+fn a_shareable_copy_masks_what_was_chosen_and_records_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    let version = state["recipe"]["version"].clone();
+    let sug = call(&mut api, "share.suggest", json!({}));
+    let by_name = |n: &str| sug["suggestions"].as_array().unwrap().iter().find(|s| s["name"] == n).unwrap().clone();
+    assert_eq!(by_name("RespondentID")["action"], "pseudonymize");
+    assert_eq!(by_name("comment")["action"], "remove");
+    assert_eq!(by_name("age")["quasi"], true);
+    assert!(sug["disclosure"]["direct"].as_array().unwrap().iter().any(|d| d["name"] == "RespondentID"));
+
+    // Take the suggestions, and put age in bands of ten.
+    let mut masks: Vec<Value> = sug["suggestions"].as_array().unwrap().iter().filter(|s| s["action"] != "keep").map(|s| { let mut m = s.clone(); m.as_object_mut().unwrap().remove("name"); m.as_object_mut().unwrap().remove("reason"); m.as_object_mut().unwrap().remove("quasi"); m }).collect();
+    masks.push(json!({ "var": var_id(&state, "age"), "action": "band", "width": 10, "start": 0 }));
+    let spec = json!({ "masks": masks, "shuffleRows": false });
+    let quasi = ids(&state, &["age", "gender"]);
+    let pre = call(&mut api, "share.preview", json!({ "spec": spec, "quasi": quasi, "k": 5 }));
+    assert!(pre["record"]["removed"].as_array().unwrap().iter().any(|n| n == "comment"));
+    assert!(pre["disclosure"]["direct"].as_array().unwrap().iter().all(|d| d["name"] != "RespondentID"), "replaced IDs are no longer direct identifiers");
+
+    let out = call(&mut api, "share.export", json!({ "spec": spec, "quasi": quasi, "k": 5, "name": "for the archive" }));
+    let folder = Path::new(out["folder"].as_str().unwrap()).to_path_buf();
+    assert!(folder.ends_with("for-the-archive"));
+    for f in ["data.csv", "data.dictionary.json", "masking-record.md", "masking-record.html", "disclosure-report.md", "disclosure-report.html", "share-settings.json"] {
+        assert!(folder.join(f).exists(), "{}", f);
+    }
+    let rows = read_csv(&folder.join("data.csv"));
+    assert!(!rows[0].contains(&"comment".to_string()));
+    let src = read_csv(Path::new(&fixture("wave1.csv")));
+    let ids_out = column(&rows, "RespondentID");
+    for original in column(&src, "RespondentID") {
+        assert!(!ids_out.contains(&original), "{} appears in the copy", original);
+    }
+    // Ages are bands; the 99 code stays a declared missing code.
+    for (a, b) in column(&src, "age").iter().zip(column(&rows, "age")) {
+        if a.is_empty() || a == "99" {
+            assert_eq!(&b, a);
+        } else {
+            let x: f64 = a.parse().unwrap();
+            assert_eq!(b.parse::<f64>().unwrap(), (x / 10.0).floor() * 10.0);
+        }
+    }
+    // The link file stays in the project, outside the copy.
+    let link = Path::new(out["linkFile"].as_str().unwrap());
+    assert!(link.exists() && !link.starts_with(&folder));
+    let record = std::fs::read_to_string(folder.join("masking-record.md")).unwrap();
+    assert!(record.contains("`comment`") && record.contains("Removed from the copy."));
+    let report = std::fs::read_to_string(folder.join("disclosure-report.md")).unwrap();
+    assert!(report.contains("does not certify"));
+    // The project itself is unchanged.
+    assert_eq!(call(&mut api, "project.state", json!({}))["recipe"]["version"], version);
+    // A second copy uses the same key, so the same respondent gets the same code.
+    let out2 = call(&mut api, "share.export", json!({ "spec": spec, "name": "second" }));
+    assert_eq!(column(&read_csv(&Path::new(out2["folder"].as_str().unwrap()).join("data.csv")), "RespondentID"), ids_out);
+    assert!(api.call("share.export", json!({ "spec": spec, "name": "second" })).is_err(), "a copy is never overwritten");
+}

@@ -44,6 +44,16 @@ Step kinds: `setMissing`, `rename`, `relabel`, `setValueLabels`, `setLevel`, `se
 
 Options: `reverseInto` (`newVariables`, the default, or `inPlace`), `suffix` (default `_r`), `includeSuggested` (default false), `scores` (default true), `minAnswered` (the share of a score's items that must be answered, above 0 and at most 1; default 1, every item), `scoreNames` (names for the scores by subscale name, and `total`).
 
+## Shareable copies
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `share.suggest` | optional `k` | A suggested choice for every variable with the reason, which variables look like quasi-identifiers, and the disclosure review of the data as they are |
+| `share.preview` | `spec`, optional `quasi` (variable IDs), optional `k` (default 5) | The masking record and the disclosure review of the copy. Nothing is written |
+| `share.export` | `spec`, `name`, optional `quasi`, `k` | Writes `shares/<name>/` (data.csv, data.dictionary.json, masking-record.md and .html, disclosure-report.md and .html, share-settings.json) and, when identifiers were replaced, `private/links-<name>.csv`. Refused when a copy of that name exists. Returns `{ folder, files, linkFile }` |
+
+`spec` is `{ masks: [{ var, action, ... }], shuffleRows }`. Actions: `keep`, `remove`, `pseudonymize`, `topCode { at }`, `bottomCode { at }`, `band { width, start }`, `round { to }`, `dateTo { unit: year|month }`, `suppressRare { min }`. Variables not listed are kept.
+
 ## Exports
 
 | Command | Arguments | Returns |
