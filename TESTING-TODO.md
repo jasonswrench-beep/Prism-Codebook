@@ -47,5 +47,5 @@ Checks that the automatic tests do not cover, for Jason or a later session.
   - CSV with its dictionary beside it, and Excel: everything is kept. Identifiers stay text (`0007`), text keeps its spaces, and labels, levels, value labels and missing codes and ranges come across; the workbook opens at its Data sheet without asking which sheet.
   - Stata: the codes written as `.a` come back as the numbers they stand for, declared missing and labelled. The missing range (900 to 998 on `income`) is not there, as the export's list of losses says.
   - SPSS: everything is kept except the trailing spaces the export's losses name.
-  - In every format, a missing code on a text variable (`n/a` on `city`) stays ordinary text, because Prism Statistics declares missing values on numbers only; its opening message names the code. It has asked for text missing codes in the shared project format.
+  - A missing code on a text variable (`n/a` on `city`): Prism Statistics declares missing values on numbers only, so from 2026-12-09 it makes the cells holding the code empty (missing), and its opening message names the code and counts the cells (Jason, 2026-12-09: blank them). It has asked for text missing codes in the shared project format.
   - Still to check by hand: opening each file in the Prism Statistics window.
