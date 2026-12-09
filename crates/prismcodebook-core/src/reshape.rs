@@ -339,7 +339,7 @@ pub fn unstack(ids: &[String], index: &str, levels: &[Scalar], values: &[String]
             k += 1;
         }
     }
-    let dropped: Vec<String> = ds.columns.iter().filter(|c| !ids.contains(&c.var.id) && !carry.contains(&c.var.id)).map(|c| format!("`{}`", c.var.name)).collect();
+    let dropped: Vec<String> = ds.columns.iter().filter(|c| !ids.contains(&c.var.id) && !carry.contains(&c.var.id) && c.var.id != index && !values.contains(&c.var.id)).map(|c| format!("`{}`", c.var.name)).collect();
     let rows: Vec<usize> = first_row.iter().map(|&r| ds.rows[r]).collect();
     let summary = format!(
         "Unstacked {} rows into {} rows, one for each {}, with {} new variable{} ({}). Not carried into the new rows: {}.",
@@ -630,6 +630,8 @@ mod tests {
         assert_eq!(shown(d.by_name("score_2").unwrap()), vec!["4", "5", "6"]);
         assert_eq!(shown(d.by_name("group").unwrap()), vec!["1", "2", "1"]);
         assert_eq!(out.rows_removed, 3);
+        // The index and the spread variable are not named as left behind.
+        assert!(out.summary.ends_with("Not carried into the new rows: none."), "{}", out.summary);
     }
 
     #[test]
