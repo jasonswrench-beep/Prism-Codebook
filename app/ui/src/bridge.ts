@@ -31,9 +31,10 @@ export async function pickFile(title: string, extensions: string[], label: strin
   return typeof r === 'string' ? r : null;
 }
 
-export async function pickFolder(title: string): Promise<string | null> {
-  if (!inTauri) return window.prompt(`${title}: type the full path`);
-  const r = await open({ title, multiple: false, directory: true });
+/** `startAt`, when given, is the folder the dialog opens in (a folder that does not exist yet opens at its parent). */
+export async function pickFolder(title: string, startAt?: string): Promise<string | null> {
+  if (!inTauri) return window.prompt(`${title}: type the full path`, startAt);
+  const r = await open({ title, multiple: false, directory: true, defaultPath: startAt?.trim() || undefined });
   return typeof r === 'string' ? r : null;
 }
 

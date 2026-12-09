@@ -442,7 +442,7 @@ function ExportView(props: { state: State; onState: (s: State) => void; onMessag
           <span>Folder</span>
           <input value={folder} onChange={(e) => setFolder(e.target.value)} />
         </label>
-        <button type="button" onClick={async () => setFolder((await pickFolder('Choose the folder for the exported files')) ?? folder)}>
+        <button type="button" onClick={async () => setFolder((await pickFolder('Choose the folder for the exported files', folder)) ?? folder)}>
           <Icon name="project-open" />
           Choose folder
         </button>
