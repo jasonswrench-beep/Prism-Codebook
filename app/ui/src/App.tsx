@@ -368,8 +368,27 @@ const EXPORT_GROUPS: { title: string; hint: string; items: ExportItem[] }[] = [
 ];
 
 function ExportView(props: { state: State; onState: (s: State) => void; onMessage: (m: string) => void; onError: (e: string | null) => void }) {
-  const [confirm, setConfirm] = useState<{ what: string; losses: string[]; go: () => Promise<void> } | null>(null);
-  const [chosen, setChosen] = useState<string[]>(['csv', 'dict-csv', 'cb-pdf', 'recipe']);
+  const [confirm, setConfirm] = useState<{ what: string; losses: string[]; go: () => Promise<void>; cancel: () => void } | null>(null);
+  // The ticked files are remembered for each project folder, so they stay as they were left.
+  const chosenKey = `prismcodebook.export.${props.state.folder}`;
+  const [chosen, setChosenState] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(chosenKey) ?? 'null');
+      const known = new Set(EXPORT_GROUPS.flatMap((g) => g.items.map((i) => i.key)));
+      if (Array.isArray(saved)) return saved.filter((k): k is string => typeof k === 'string' && known.has(k));
+    } catch {
+      // A damaged entry falls back to the usual choice.
+    }
+    return ['csv', 'dict-csv', 'cb-pdf', 'recipe'];
+  });
+  const setChosen = (next: string[]) => {
+    setChosenState(next);
+    try {
+      localStorage.setItem(chosenKey, JSON.stringify(next));
+    } catch {
+      // Without storage the choice simply isn't remembered.
+    }
+  };
   const sep = props.state.folder.includes('\\') ? '\\' : '/';
   const [folder, setFolder] = useState(`${props.state.folder}${sep}exports`);
   const [busy, setBusy] = useState(false);
@@ -380,6 +399,7 @@ function ExportView(props: { state: State; onState: (s: State) => void; onMessag
 
   async function exportSelected() {
     props.onError(null);
+    props.onMessage('');
     setBusy(true);
     const written: string[] = [];
     const warnings: string[] = [];
@@ -399,17 +419,32 @@ function ExportView(props: { state: State; onState: (s: State) => void; onMessag
     } finally {
       setBusy(false);
     }
-    if (written.length) props.onMessage(`Wrote ${[...new Set(written.map(baseName))].join(', ')}.${warnings.map((w) => ' ' + w).join('')}`);
-    if (held.length)
-      setConfirm({
-        what: held.map((h) => h.item.label).join(' and '),
-        losses: held.flatMap((h) => h.losses.map((l) => `${h.item.label}: ${l}`)),
-        go: async () => {
-          const files: string[] = [];
+    // One message for the whole export: when a format needs the loss question, it waits for the answer.
+    const report = (files: string[], notWritten: string[]) => {
+      const parts: string[] = [];
+      if (files.length) parts.push(`Wrote ${[...new Set(files.map(baseName))].join(', ')}.`);
+      if (notWritten.length) parts.push(`${notWritten.join(' and ')}: not written.`);
+      parts.push(...warnings);
+      if (parts.length) props.onMessage(parts.join(' '));
+    };
+    if (!held.length) {
+      report(written, []);
+      return;
+    }
+    const what = held.map((h) => h.item.label).join(' and ');
+    setConfirm({
+      what,
+      losses: held.flatMap((h) => h.losses.map((l) => `${h.item.label}: ${l}`)),
+      go: async () => {
+        const files = [...written];
+        try {
           for (const h of held) files.push(...((await call<{ files: string[] }>(h.item.cmd, { path: h.path, ...h.item.extra, confirm: true })).files ?? []));
-          props.onMessage(`Wrote ${[...new Set(files.map(baseName))].join(', ')}.`);
-        },
-      });
+        } finally {
+          report(files, []);
+        }
+      },
+      cancel: () => report(written, [what]),
+    });
   }
 
   return (
@@ -504,7 +539,13 @@ function ExportView(props: { state: State; onState: (s: State) => void; onMessag
               >
                 Write it anyway
               </button>
-              <button type="button" onClick={() => setConfirm(null)}>
+              <button
+                type="button"
+                onClick={() => {
+                  confirm.cancel();
+                  setConfirm(null);
+                }}
+              >
                 Cancel
               </button>
             </div>
