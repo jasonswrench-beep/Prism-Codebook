@@ -1,6 +1,10 @@
 @echo off
 rem Runs every automatic check: the engine's tests, the licence list, then the interface's type check and build.
 setlocal
+rem Node.js and Rust are found in their usual folders when PATH does not name them.
+where where >nul 2>nul || set "PATH=%SystemRoot%\System32;%SystemRoot%;%PATH%"
+where node >nul 2>nul || set "PATH=%ProgramFiles%\nodejs;%PATH%"
+where cargo >nul 2>nul || set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 cd /d "%~dp0"
 
 echo Engine tests...
