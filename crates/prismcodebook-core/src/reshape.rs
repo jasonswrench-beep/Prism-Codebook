@@ -387,6 +387,9 @@ pub struct MergeCheck {
     pub file_unmatched_examples: Vec<String>,
     /// Keys that appear more than once in the file and match rows here.
     pub repeated_keys: usize,
+    /// Rows here whose key appears more than once in the file.
+    #[serde(default)]
+    pub repeated_rows: usize,
     /// Rows the merge would add by repeating rows for repeated keys.
     pub extra_rows: usize,
 }
@@ -398,14 +401,15 @@ pub fn merge(file: &str, file_name: &str, keys: &[MergeKey], columns: &[MergeCol
     let (check, out_rows, picks, cols) = merge_plan(file, file_name, keys, columns, flag_name, ds)?;
     if check.extra_rows > 0 && !allow_repeats {
         return Err(format!(
-            "{} key{} in {} appear{} more than once, so {} row{} here would be repeated ({} extra rows); allow repeated rows or remove the repeats from the file first",
+            "{} key{} in {} appear{} more than once, so {} row{} here would be repeated ({} extra row{}); allow repeated rows or remove the repeats from the file first",
             check.repeated_keys,
             if check.repeated_keys == 1 { "" } else { "s" },
             file_name,
             if check.repeated_keys == 1 { "s" } else { "" },
-            check.matched_rows,
-            if check.matched_rows == 1 { "" } else { "s" },
-            check.extra_rows
+            check.repeated_rows,
+            if check.repeated_rows == 1 { "" } else { "s" },
+            check.extra_rows,
+            if check.extra_rows == 1 { "" } else { "s" }
         ));
     }
     let key_names: Vec<String> = keys.iter().map(|k| format!("`{}`", ds.col(&k.var).map(|c| c.var.name.clone()).unwrap_or_default())).collect();
@@ -543,6 +547,7 @@ fn merge_plan(file: &str, file_name: &str, keys: &[MergeKey], columns: &[MergeCo
                 check.matched_rows += 1;
                 let k = key.unwrap();
                 if ms.len() > 1 {
+                    check.repeated_rows += 1;
                     check.extra_rows += ms.len() - 1;
                     repeated.insert(k.clone());
                 }
@@ -682,7 +687,8 @@ mod tests {
         with_file(&mut d, &[("a", "Sales"), ("a", "Support"), ("b", "Finance")]);
         let keys = vec![MergeKey { var: "v1".into(), column: "person".into() }];
         let e = merge("m1", "staff.csv", &keys, &cols(), "no_match", false, "s1", &["s1.1".into(), "s1.2".into()], &mut d.clone()).unwrap_err();
-        assert!(e.contains("more than once") && e.contains("1 extra rows"), "{}", e);
+        // Row "a" is the only row here whose key repeats; "b" matches once and "c" not at all.
+        assert!(e.contains("1 key in staff.csv appears more than once, so 1 row here would be repeated (1 extra row);"), "{}", e);
         merge("m1", "staff.csv", &keys, &cols(), "no_match", true, "s1", &["s1.1".into(), "s1.2".into()], &mut d).unwrap();
         assert_eq!(d.rows, vec![1, 1, 2, 3]);
         assert_eq!(shown(d.by_name("dept").unwrap()), vec!["Sales", "Support", "Finance", ""]);
