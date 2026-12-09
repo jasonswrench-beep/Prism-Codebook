@@ -213,7 +213,13 @@ pub fn adopt(other: &Recipe, this: &Recipe, ds: &Dataset, mapping: &BTreeMap<Str
         if reads_values(&st.kind) {
             let mut by_step: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for id in st.kind.inputs() {
-                let name = ids.get(&id).and_then(|v| work.col(v)).map(|c| format!("`{}`", c.var.name)).unwrap_or_else(|| id.clone());
+                // A variable with no match here is already named above; choosing one may also bring back the step.
+                let Some(here) = ids.get(&id) else { continue };
+                let name = work
+                    .col(here)
+                    .map(|c| format!("`{}`", c.var.name))
+                    .or_else(|| sources.iter().find(|s| s.id == id).map(|s| format!("`{}`", s.original_name)))
+                    .unwrap_or_else(|| id.clone());
                 for step in tainted.get(&id).into_iter().flatten() {
                     by_step.entry(step.clone()).or_default().push(name.clone());
                 }

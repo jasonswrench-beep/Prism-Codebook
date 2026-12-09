@@ -968,6 +968,19 @@ fn a_dictionary_template_describes_many_variables_at_once_and_carries_to_another
     }
     // Applying it again changes nothing.
     assert_eq!(call(&mut other, "template.plan", json!({ "path": dict }))["steps"].as_array().unwrap().len(), 0);
+
+    // So is its Excel export, which opens at the data: the template is its Variables sheet.
+    let xlsx = dir.path().join("export.xlsx");
+    call(&mut api, "export.xlsx", json!({ "path": xlsx, "confirm": true }));
+    let mut third = Api::new();
+    call(&mut third, "project.create", json!({ "folder": dir.path().join("third"), "name": "Third", "path": fixture("wave1.csv") }));
+    let s3 = call(&mut third, "template.apply", json!({ "path": xlsx }))["state"].clone();
+    for v in s["variables"].as_array().unwrap() {
+        let w = variable(&s3, v["name"].as_str().unwrap());
+        for k in ["label", "level", "valueLabels", "missing", "originalName"] {
+            assert_eq!(v[k], w[k], "{} of {} from the Excel export", k, v["name"]);
+        }
+    }
 }
 
 #[test]
@@ -995,6 +1008,11 @@ fn steps_from_another_project_are_matched_by_original_name_and_never_guessed() {
     assert_eq!(s5["outcome"], "leftOut");
     assert!(s5["reason"].as_str().unwrap().contains("the values step s1 sets in"), "{}", s5);
     assert!(s5["reason"].as_str().unwrap().contains("step s3"), "{}", s5);
+    // A reason names variables, never their internal IDs.
+    for st in p["steps"].as_array().unwrap() {
+        let reason = st["reason"].as_str().unwrap_or("");
+        assert!(!reason.split(|c: char| !c.is_alphanumeric()).any(|w| w == t4_a), "{}", st);
+    }
     // The speeder flag needs nothing that is missing.
     assert_eq!(outcome(&p, "s6")["outcome"], "added");
 

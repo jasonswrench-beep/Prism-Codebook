@@ -80,13 +80,22 @@ pub struct Comparison {
     pub variables: Vec<Row>,
 }
 
-/// Variable IDs in the order of the latest wave, then those only earlier waves have.
+/// Variable IDs in the order of the latest wave. A variable only earlier waves have is placed after the variable it
+/// followed in the latest of those waves, so a dropped question stays beside its neighbours.
 fn id_order(waves: &[Wave]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for w in waves.iter().rev() {
+        // Where the next new ID goes: after the last ID of this wave already placed, or first.
+        let mut at = 0;
         for c in &w.ds.columns {
-            if !out.contains(&c.var.id) {
-                out.push(c.var.id.clone());
+            let id = &c.var.id;
+            if seen.contains(id) {
+                at = out.iter().position(|x| x == id).map(|p| p + 1).unwrap_or(at);
+            } else {
+                seen.insert(id.clone());
+                out.insert(at, id.clone());
+                at += 1;
             }
         }
     }
@@ -341,26 +350,37 @@ mod tests {
         let waves = [Wave { id: "src1".into(), label: "Wave 1".into(), ds: &a }, Wave { id: "src2".into(), label: "Wave 2".into(), ds: &b }];
         let c = compare(&waves);
         let ids: Vec<&str> = c.variables.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, vec!["v1", "v2", "v4", "v3"]);
+        assert_eq!(ids, vec!["v1", "v2", "v3", "v4"]);
         let q = &c.variables[1];
         assert_eq!(q.name, "q_1");
         assert_eq!(q.waves[0].as_ref().unwrap().declared_missing, 1);
         assert!(q.differences.iter().any(|d| d.starts_with("Name differs (Wave 1: `q1`; Wave 2: `q_1`)")), "{:?}", q.differences);
         assert!(q.differences.iter().any(|d| d.starts_with("Missing values differs")), "{:?}", q.differences);
-        assert_eq!(c.variables[3].differences[0], "Not in Wave 2");
-        assert!(c.variables[3].waves[1].is_none());
+        assert_eq!(c.variables[2].differences[0], "Not in Wave 2");
+        assert!(c.variables[2].waves[1].is_none());
 
         let (all, notes) = combine(&waves);
         assert_eq!(all.n_rows(), 3);
         assert_eq!(all.columns[0].var.name, "wave");
         assert_eq!(all.columns[0].data.get(2), CellRef::Text("Wave 2"));
         let names: Vec<&str> = all.columns.iter().map(|c| c.var.name.as_str()).collect();
-        assert_eq!(names, vec!["wave", "id", "q_1", "new", "old"]);
+        assert_eq!(names, vec!["wave", "id", "q_1", "old", "new"]);
         assert_eq!(all.col("v3").unwrap().data.get(2), CellRef::Sys);
         assert_eq!(all.col("v1").unwrap().data.get(0), CellRef::Text("0017"));
         assert!(notes.iter().any(|n| n.contains("`old` is not in Wave 2")), "{:?}", notes);
         assert!(notes.iter().any(|n| n.contains("`q_1`: missing values differs between waves")), "{:?}", notes);
         assert_eq!(all.col("v2").unwrap().var.missing.codes.len(), 2);
+    }
+
+    #[test]
+    fn a_variable_a_later_wave_dropped_stays_beside_its_neighbours() {
+        let n = |v: f64| ColumnData::Num(vec![v]);
+        let a = ds(vec![("v1", "a", n(1.0)), ("v2", "b", n(1.0)), ("v3", "c", n(1.0)), ("v4", "d", n(1.0))]);
+        let b = ds(vec![("v0", "first", n(1.0)), ("v1", "a", n(1.0)), ("v3", "c", n(1.0)), ("v5", "e", n(1.0))]);
+        let c = ds(vec![("v1", "a", n(1.0)), ("v5", "e", n(1.0))]);
+        let waves = [Wave { id: "1".into(), label: "1".into(), ds: &a }, Wave { id: "2".into(), label: "2".into(), ds: &b }, Wave { id: "3".into(), label: "3".into(), ds: &c }];
+        let ids: Vec<String> = compare(&waves).variables.into_iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec!["v0", "v1", "v2", "v3", "v4", "v5"]);
     }
 
     #[test]

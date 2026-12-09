@@ -450,7 +450,8 @@ pub fn plan(t: &Template, ds: &Dataset) -> Plan {
     }
     for (i, e) in t.entries.iter().enumerate() {
         if matched[i].is_empty() {
-            p.unmatched.push(format!("{} ({})", e.place, e.name));
+            // A dictionary's place is already the name.
+            p.unmatched.push(if e.place == format!("`{}`", e.name) { e.place.clone() } else { format!("{} ({})", e.place, e.name) });
         } else {
             p.matched.push(Matched { place: e.place.clone(), name: e.name.clone(), vars: matched[i].iter().map(|id| ds.col(id).unwrap().var.name.clone()).collect() });
         }
@@ -660,6 +661,9 @@ mod tests {
         let p = plan(&Template { kind: "dictionary".into(), entries: vec![e], problems: Vec::new() }, &d);
         let texts: Vec<&str> = p.steps.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(texts, vec!["Remove the label of `id`."]);
+        // A dictionary entry that matches nothing is named once.
+        let e = Entry { place: "`gone`".into(), name: "gone".into(), ..Default::default() };
+        assert_eq!(plan(&Template { kind: "dictionary".into(), entries: vec![e], problems: Vec::new() }, &d).unmatched, vec!["`gone`"]);
     }
 
     fn simple_csv(line: &str) -> Vec<String> {

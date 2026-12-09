@@ -531,23 +531,34 @@ impl Api {
                     io::csv::parse(&text, io::csv::detect_delimiter(&text))
                 }
                 SourceFormat::Excel => {
-                    let read = io::read(&path, SourceFormat::Excel, &ReadOptions { sheet: opt_s(a, "sheet"), header_row: Some(1), ..Default::default() })?;
-                    let t = &read.table;
-                    let mut rows = vec![t.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>()];
-                    for r in 0..t.n_rows {
-                        rows.push(
-                            t.columns
-                                .iter()
-                                .map(|c| match &c.data {
-                                    ColumnData::Num(v) => v.get(r).filter(|x| !x.is_nan()).map(|x| fmt_num(*x)).unwrap_or_default(),
-                                    ColumnData::Text(v) => v.get(r).cloned().flatten().unwrap_or_default(),
-                                })
-                                .collect(),
-                        );
+                    let rows = |sheet: Option<String>| -> R<Vec<Vec<String>>> {
+                        let read = io::read(&path, SourceFormat::Excel, &ReadOptions { sheet, header_row: Some(1), ..Default::default() })?;
+                        let t = &read.table;
+                        let mut rows = vec![t.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>()];
+                        for r in 0..t.n_rows {
+                            rows.push(
+                                t.columns
+                                    .iter()
+                                    .map(|c| match &c.data {
+                                        ColumnData::Num(v) => v.get(r).filter(|x| !x.is_nan()).map(|x| fmt_num(*x)).unwrap_or_default(),
+                                        ColumnData::Text(v) => v.get(r).cloned().flatten().unwrap_or_default(),
+                                    })
+                                    .collect(),
+                            );
+                        }
+                        Ok(rows)
+                    };
+                    let first = rows(opt_s(a, "sheet"))?;
+                    // A workbook exported by Prism Codebook opens at its data, and its Variables and Value labels
+                    // sheets describe every variable: it is used like the dictionary it was exported with.
+                    if opt_s(a, "sheet").is_none() && template::from_rows(&first).is_err() {
+                        if let Some(t) = exported_workbook_template(&path) {
+                            return Ok((t, file));
+                        }
                     }
-                    rows
+                    first
                 }
-                _ => return Err(bad("a template is a CSV or Excel table, or a dictionary (.json) exported by Prism Codebook".into())),
+                _ => return Err(bad("a template is a CSV or Excel table, or a dictionary (.json) or workbook exported by Prism Codebook".into())),
             };
             template::from_rows(&rows).map_err(bad)?
         };
@@ -676,7 +687,7 @@ impl Api {
         let (mapping, chosen) = adopt_args(a);
         let l = self.loaded.as_mut().ok_or_else(no_project)?;
         let stamp = now();
-        let note = |step: &str| format!("From step {} of the recipe of {}.", step, from);
+        let note = |step: &str| format!("From step {} of {}.", step, from);
         let mut out = adopt::adopt(&other, &l.project.recipe, &l.ds, &mapping, chosen.as_deref(), &note, &stamp);
         if out.plan.added() == 0 {
             return Err(ApiError::new("adopt", "none of the chosen steps can run in this project; the plan says why"));
@@ -687,7 +698,7 @@ impl Api {
         out.recipe.history.retain(|h| h.version <= base);
         out.recipe.version = base + 1;
         let span = if first == last { format!("step {}", first) } else { format!("steps {} to {}", first, last) };
-        out.recipe.history.push(recipe::VersionEntry { version: base + 1, date: stamp, summary: format!("Added {} from the recipe of {}", span, from) });
+        out.recipe.history.push(recipe::VersionEntry { version: base + 1, date: stamp, summary: format!("Added {} from {}", span, from) });
         l.project.recipe = out.recipe;
         l.project.save_recipe()?;
         self.rerun()?;
@@ -1473,14 +1484,48 @@ fn read_other_recipe(a: &Value) -> R<(Recipe, String)> {
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok())
                 .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(|s| s.to_string()))
                 .ok_or_else(|| ApiError::new("io", format!("{} is not a Prism Codebook project folder", f.display())))?;
-            (f.join("recipe.json"), format!("the project \"{}\"", name))
+            (f.join("recipe.json"), format!("the recipe of the project \"{}\"", name))
         }
-        None => (path.clone(), path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()),
+        None => (path.clone(), format!("the recipe file {}", path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default())),
     };
     let text = std::fs::read_to_string(&file).map_err(|e| ApiError::new("io", format!("{} could not be read: {}", file.display(), e)))?;
     let r = Recipe::from_json(&text).map_err(|e| ApiError::new("recipe", e))?;
     let from = format!("{} (version {})", from, r.version);
     Ok((r, from))
+}
+
+/// The dictionary of a workbook Prism Codebook exported, read back from its Variables and Value labels sheets, as a
+/// template that says everything about each variable, as its dictionary file would. None for any other workbook.
+fn exported_workbook_template(path: &Path) -> Option<template::Template> {
+    let vars = io::read(path, SourceFormat::Excel, &ReadOptions { sheet: Some("Variables".into()), header_row: Some(1), ..Default::default() }).ok()?.table;
+    let col = |h: &str| vars.columns.iter().find(|c| c.name == h);
+    let (names, originals) = (col("Name")?, col("Original name")?);
+    col("ID")?;
+    let text = |c: &prismcodebook_core::table::RawColumn, r: usize| match &c.data {
+        ColumnData::Text(v) => v.get(r).cloned().flatten().unwrap_or_default(),
+        ColumnData::Num(v) => v.get(r).filter(|x| !x.is_nan()).map(|x| fmt_num(*x)).unwrap_or_default(),
+    };
+    let original: std::collections::HashMap<String, String> = (0..vars.n_rows).map(|r| (text(names, r), text(originals, r))).collect();
+    let data = io::read(path, SourceFormat::Excel, &ReadOptions { header_row: Some(1), ..Default::default() }).ok()?.table;
+    let entries = data
+        .columns
+        .iter()
+        .filter(|c| original.contains_key(&c.name))
+        .map(|c| template::Entry {
+            place: format!("`{}`", c.name),
+            name: c.name.clone(),
+            original_name: original.get(&c.name).filter(|o| **o != c.name && !o.is_empty()).cloned(),
+            new_name: Some(c.name.clone()),
+            label: Some(c.label.clone()),
+            level: c.level,
+            value_labels: Some(c.value_labels.clone()),
+            missing: Some(c.missing.clone()),
+        })
+        .collect::<Vec<_>>();
+    if entries.is_empty() {
+        return None;
+    }
+    Some(template::Template { kind: "dictionary".into(), entries, problems: Vec::new() })
 }
 
 /// `mapping` (`{ otherId: idHere }`) and `steps` (the other recipe's step IDs to use; all when absent).

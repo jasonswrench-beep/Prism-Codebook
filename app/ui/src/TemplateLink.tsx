@@ -40,8 +40,8 @@ export function TemplateLink(props: { state: State; onState: (s: State, message?
       {!plan && (
         <>
           <p className="muted">
-            Describe many variables at once from a table with the columns Name, New name, Label, Level, Value labels and Missing values, or from a dictionary
-            exported by another project. A name with <span className="mono">*</span> stands for many variables (<span className="mono">trust_*</span>). An empty
+            Describe many variables at once from a table with the columns Name, New name, Label, Level, Value labels and Missing values, or from the dictionary or Excel
+            file exported by another project. A name with <span className="mono">*</span> stands for many variables (<span className="mono">trust_*</span>). An empty
             cell leaves that part as it is, and <span className="mono">none</span> clears value labels or missing values. Write value labels as{' '}
             <span className="mono">1 = Low; 5 = High</span> and missing values as <span className="mono">99 = Prefer not to answer; 900 to 999</span>.
           </p>
