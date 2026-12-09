@@ -441,6 +441,7 @@ pub fn describe_step(kind: &StepKind, ds: &Dataset) -> String {
             format!("{}: missing codes {}{}", names(ds, vars), if d.is_empty() { "none".into() } else { d }, if *blank == BlankRule::Valid { "; blanks are valid answers" } else { "" })
         }
         StepKind::Rename { var, name } => format!("{} renamed to `{}`", names(ds, &[var.clone()]), name),
+        StepKind::Relabel { var, label } if label.is_empty() => format!("{}: label removed", names(ds, &[var.clone()])),
         StepKind::Relabel { var, label } => format!("{} labeled \"{}\"", names(ds, &[var.clone()]), label),
         StepKind::SetValueLabels { vars, labels } => format!("{}: {}", names(ds, vars), labels.iter().map(|l| format!("{} = {}", l.value.display(), l.label)).collect::<Vec<_>>().join("; ")),
         StepKind::SetLevel { vars, level } => format!("{} set to {}", names(ds, vars), level.word()),

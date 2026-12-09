@@ -525,7 +525,7 @@ pub fn plan(t: &Template, ds: &Dataset) -> Plan {
         }
     }
     for (id, l) in labels {
-        p.steps.push(Planned { text: format!("Label {}: \"{}\".", names(ds, &[id.clone()]), l), kind: StepKind::Relabel { var: id, label: l } });
+        p.steps.push(Planned { text: if l.is_empty() { format!("Remove the label of {}.", names(ds, &[id.clone()])) } else { format!("Label {}: \"{}\".", names(ds, &[id.clone()]), l) }, kind: StepKind::Relabel { var: id, label: l } });
     }
     for (_, (level, ids)) in levels {
         p.steps.push(Planned { text: format!("Set the measurement level of {} to {}.", names(ds, &ids), level.word()), kind: StepKind::SetLevel { vars: ids, level } });
@@ -650,6 +650,16 @@ mod tests {
         let p = plan(&from_rows(&rows).unwrap(), &d);
         assert!(p.steps.is_empty(), "{:?}", p.steps);
         assert_eq!(p.unchanged.len(), 4);
+    }
+
+    #[test]
+    fn a_dictionary_without_a_label_removes_the_label() {
+        let mut d = ds();
+        d.columns[0].var.label = "Respondent".into();
+        let e = Entry { place: "`id`".into(), name: "id".into(), original_name: None, new_name: None, label: Some(String::new()), level: None, value_labels: None, missing: None };
+        let p = plan(&Template { kind: "dictionary".into(), entries: vec![e], problems: Vec::new() }, &d);
+        let texts: Vec<&str> = p.steps.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, vec!["Remove the label of `id`."]);
     }
 
     fn simple_csv(line: &str) -> Vec<String> {
