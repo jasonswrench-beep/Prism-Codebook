@@ -155,13 +155,17 @@ export function AdoptSteps(props: { state: State; onState: (s: State, message?: 
         <>
           <h3>Steps</h3>
           <ol className="plain">
-            {plan.steps.map((s) => (
+            {plan.steps.map((s) => {
+              // A step that cannot run here is shown unticked; it stays chosen, so it comes back ticked if a variable
+              // chosen above makes it fit.
+              const blocked = s.outcome === 'skippedThere' || s.outcome === 'leftOut' || s.outcome === 'stopped';
+              return (
               <li key={s.step}>
                 <label>
                   <input
                     type="checkbox"
-                    checked={chosen?.includes(s.step) ?? true}
-                    disabled={s.outcome === 'skippedThere'}
+                    checked={!blocked && (chosen?.includes(s.step) ?? true)}
+                    disabled={blocked}
                     onChange={(e) => {
                       const c = chosen ?? plan.steps.map((x) => x.step);
                       setChosen(e.target.checked ? [...c, s.step] : c.filter((x) => x !== s.step));
@@ -176,7 +180,8 @@ export function AdoptSteps(props: { state: State; onState: (s: State, message?: 
                   <Inline text={outcomeText(s)} />
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ol>
         </>
       )}
