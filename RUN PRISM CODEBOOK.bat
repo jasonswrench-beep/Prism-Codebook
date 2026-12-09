@@ -4,5 +4,6 @@ rem the window's code is compiled.
 setlocal
 cd /d "%~dp0app\ui"
 if not exist node_modules call npm ci
-call npm run tauri dev
+cd /d "%~dp0app\src-tauri"
+call ..\ui\node_modules\.bin\tauri.cmd dev
 if errorlevel 1 pause

@@ -18,5 +18,6 @@ echo "Step 1 of 2: getting what the interface needs. This takes a few minutes th
 [ -d node_modules ] || npm ci --no-audit --no-fund || { echo; echo "THAT DID NOT WORK. Copy the text above and send it to the AI assistant."; finish 1; }
 echo
 echo "Step 2 of 2: opening Prism Codebook. The first time compiles the window, which takes several minutes. Close its window to finish."
-npm run tauri dev
+cd ../src-tauri || finish 1
+../ui/node_modules/.bin/tauri dev
 finish $?
