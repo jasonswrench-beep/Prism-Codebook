@@ -392,7 +392,7 @@ pub fn r_script(recipe: &Recipe, raw: &RawTable, source_file: &str, created: &st
                 }
             }
             StepKind::Rename { var, name } => o.push(format!("pc_name[{}] <- {}", q(var), q(name.trim()))),
-            StepKind::Relabel { .. } | StepKind::SetValueLabels { .. } | StepKind::SetLevel { .. } | StepKind::SetScale { .. } => {
+            StepKind::Relabel { .. } | StepKind::SetValueLabels { .. } | StepKind::SetLevel { .. } | StepKind::SetScale { .. } | StepKind::MarkSkipped { .. } => {
                 o.push("# Documentation only: the values do not change.".into());
             }
             StepKind::ToNumeric { var, .. } => {

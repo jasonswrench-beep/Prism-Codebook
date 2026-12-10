@@ -32,7 +32,7 @@ At most one project is open at a time. Commands that need one fail with code `pr
 | `step.remove` | `id` | The new state. A step that a later step needs (a variable it creates or a value it sets) cannot be removed: the recipe is run without it first, and if a later step would stop, the removal is refused with the reason |
 | `step.note` | `id`, `note` | The new state |
 
-Step kinds: `setMissing`, `rename`, `relabel`, `setValueLabels`, `setLevel`, `setScale`, `toNumeric`, `toText`, `recode`, `reverseCode`, `scaleScore`, `compute`, `standardize`, `flag`, `flagSpeed`, `flagStraightline`, `flagAttention`, `excludeFlagged`, `splitMultiple`, `stack`, `unstack`, `merge`. The fields of each are in `crates/prismcodebook-core/src/steps.rs`.
+Step kinds: `setMissing`, `markSkipped`, `rename`, `relabel`, `setValueLabels`, `setLevel`, `setScale`, `toNumeric`, `toText`, `recode`, `reverseCode`, `scaleScore`, `compute`, `standardize`, `flag`, `flagSpeed`, `flagStraightline`, `flagAttention`, `excludeFlagged`, `splitMultiple`, `stack`, `unstack`, `merge`. The fields of each are in `crates/prismcodebook-core/src/steps.rs`.
 
 A preview also returns `rowsAfter`, the number of rows after the step, which differs from before for `stack`, `unstack`, `excludeFlagged` and a `merge` that repeats rows.
 

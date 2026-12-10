@@ -229,6 +229,7 @@ function check(v: VarProfile): { text: string; warn: boolean } {
   if (v.outOfRange.length) return { text: 'Outside the options', warn: true };
   if (v.declaredMissing && v.systemMissing) return { text: 'Declared and empty', warn: true };
   if (v.declaredMissing) return { text: 'Declared missing', warn: true };
+  if (v.systemMissing && v.missingReasons.reduce((n, x) => n + x[1], 0) === v.systemMissing) return { text: 'Empty, reasons known', warn: false };
   if (v.systemMissing) return { text: 'Empty values', warn: true };
   return { text: 'Complete', warn: false };
 }

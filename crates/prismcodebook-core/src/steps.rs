@@ -92,6 +92,15 @@ pub enum StepKind {
         #[serde(default)]
         blank: BlankRule,
     },
+    /// Gives blank (system-missing) cells a reason, such as a question hidden by survey logic. With a rule, only in
+    /// rows where the rule is true. No value changes, and a blank that already has a reason keeps it.
+    #[serde(rename_all = "camelCase")]
+    MarkSkipped {
+        vars: Vec<String>,
+        reason: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        rule: String,
+    },
     #[serde(rename_all = "camelCase")]
     Rename { var: String, name: String },
     #[serde(rename_all = "camelCase")]
@@ -250,6 +259,7 @@ impl StepKind {
     pub fn type_name(&self) -> &'static str {
         match self {
             StepKind::SetMissing { .. } => "Set missing values",
+            StepKind::MarkSkipped { .. } => "Mark skipped questions",
             StepKind::Rename { .. } => "Rename",
             StepKind::Relabel { .. } => "Relabel",
             StepKind::SetValueLabels { .. } => "Set value labels",
@@ -294,6 +304,11 @@ impl StepKind {
             StepKind::ScaleScore { items, .. } | StepKind::FlagStraightline { items, .. } => items.clone(),
             StepKind::Compute { formula, .. } => formula::references(formula),
             StepKind::Flag { rule, .. } => formula::references(rule),
+            StepKind::MarkSkipped { vars, rule, .. } => {
+                let mut all = vars.clone();
+                all.extend(formula::references(rule).into_iter().filter(|r| !vars.contains(r)));
+                all
+            }
             StepKind::ExcludeFlagged { flag } => vec![flag.clone()],
             StepKind::Stack { groups, .. } => groups.iter().flat_map(|g| g.vars.clone()).collect(),
             StepKind::Unstack { ids, index, values, carry, .. } => ids.iter().chain(std::iter::once(index)).chain(values).chain(carry).cloned().collect(),
@@ -323,6 +338,10 @@ impl StepKind {
             | StepKind::FlagAttention { var, .. } => *var = f(var),
             StepKind::ScaleScore { items, .. } | StepKind::FlagStraightline { items, .. } => all(items),
             StepKind::Compute { formula: rule, .. } | StepKind::Flag { rule, .. } => *rule = formula::remap(rule, f),
+            StepKind::MarkSkipped { vars, rule, .. } => {
+                all(vars);
+                *rule = formula::remap(rule, f);
+            }
             StepKind::ExcludeFlagged { flag } => *flag = f(flag),
             StepKind::Stack { groups, .. } => groups.iter_mut().for_each(|g| all(&mut g.vars)),
             StepKind::Unstack { ids, index, values, carry, .. } => {
@@ -645,6 +664,69 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
                 if out.rows_affected == 1 { "" } else { "s" }
             );
         }
+        StepKind::MarkSkipped { vars, reason, rule } => {
+            let reason = reason.trim();
+            if reason.is_empty() {
+                return Err("the skipped questions need a reason".into());
+            }
+            if vars.is_empty() {
+                return Err("choose at least one variable".into());
+            }
+            let idx: Vec<usize> = vars.iter().map(|id| col_idx(ds, id)).collect::<Result<_, _>>()?;
+            let n = ds.n_rows();
+            // Whether each row should have been skipped; `None` when a missing value leaves the rule undecided.
+            let skipped: Vec<Option<bool>> = if rule.trim().is_empty() {
+                vec![Some(true); n]
+            } else {
+                let e = formula::compile(rule, ds)?;
+                (0..n)
+                    .map(|r| match formula::eval(&e, ds, r) {
+                        Val::Miss => None,
+                        Val::Num(x) => Some(x != 0.0),
+                        Val::Text(s) => Some(!s.is_empty()),
+                    })
+                    .collect()
+            };
+            let shown = formula::display(rule.trim(), ds);
+            let place = if rule.trim().is_empty() { String::new() } else { format!(" in rows where {}", shown) };
+            let mut rows = vec![false; n];
+            let (mut marked, mut kept, mut undecided) = (0usize, 0usize, 0usize);
+            let mut answered: Vec<String> = Vec::new();
+            for i in idx {
+                let col = &mut ds.columns[i];
+                let (mut here, mut full) = (0usize, 0usize);
+                for r in 0..n {
+                    let blank = matches!(col.data.get(r), CellRef::Sys);
+                    match (skipped[r], blank) {
+                        (Some(true), true) if col.sys_reasons.contains_key(&r) => kept += 1,
+                        (Some(true), true) => {
+                            col.sys_reasons.insert(r, reason.to_string());
+                            rows[r] = true;
+                            here += 1;
+                        }
+                        (Some(true), false) => full += 1,
+                        (None, true) => undecided += 1,
+                        _ => {}
+                    }
+                }
+                marked += here;
+                if full > 0 {
+                    answered.push(format!("{} ({} row{})", col.var.name, full, plural(full)));
+                }
+                event(&mut col.var, step, format!("{} blank{}{} marked as skipped, with the reason \"{}\". {} still system missing and left out of calculations.", here, plural(here), place, reason, if here == 1 { "It is" } else { "They are" }));
+            }
+            out.rows_affected = rows.iter().filter(|x| **x).count();
+            out.summary = format!("Marked {} blank{} of {}{} as skipped, with the reason \"{}\". No value changed.", marked, plural(marked), list_names(ds, vars), place, reason);
+            if !answered.is_empty() && !rule.trim().is_empty() {
+                out.warnings.push(format!("Some rows where {} have an answer anyway: {}. The answers were kept; check the rule, the variables chosen or the survey's logic.", shown, answered.join(", ")));
+            }
+            if undecided > 0 {
+                out.warnings.push(format!("The rule could not be decided for {} blank{} because a value it needs was missing; {} not marked.", undecided, plural(undecided), if undecided == 1 { "it was" } else { "they were" }));
+            }
+            if kept > 0 {
+                out.warnings.push(format!("{} blank{} already had a reason and kept it.", kept, plural(kept)));
+            }
+        }
         StepKind::Rename { var, name } => {
             let i = col_idx(ds, var)?;
             let old = ds.columns[i].var.name.clone();
@@ -862,6 +944,8 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
                 }
             }
             let data = if numeric { ColumnData::Num(new_num) } else { ColumnData::Text(new_txt) };
+            // A blank that stays blank keeps its reason; one that became a value has none.
+            let sys_reasons: BTreeMap<usize, String> = src.sys_reasons.iter().filter(|(r, _)| matches!(data.get(**r), CellRef::Sys)).map(|(r, x)| (*r, x.clone())).collect();
             let desc = describe_rules(rules, *otherwise);
             match into {
                 Some(nv) => {
@@ -872,12 +956,13 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
                     v.missing = src.var.missing.clone();
                     v.value_labels = labels.clone().unwrap_or_else(|| src.var.value_labels.clone());
                     event(&mut v, step, format!("Recoded from `{}`: {}", src.var.name, desc));
-                    push_col(ds, v, data);
+                    ds.columns.push(Column { var: v, data, sys_reasons });
                     out.summary = format!("Recoded `{}` into new variable `{}`: {} {} value{} differ from the source.", src.var.name, nv.name.trim(), desc, changed, if changed == 1 { "" } else { "s" });
                 }
                 None => {
                     let col = &mut ds.columns[i];
                     col.data = data;
+                    col.sys_reasons = sys_reasons;
                     if let Some(ls) = labels {
                         col.var.value_labels = ls.clone();
                     }

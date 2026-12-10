@@ -395,6 +395,9 @@ impl Api {
             StepKind::Compute { formula: f, .. } | StepKind::Flag { rule: f, .. } => {
                 *f = formula::bind(f, &l.ds).map_err(|e| ApiError::new("formula", e))?;
             }
+            StepKind::MarkSkipped { rule, .. } if !rule.trim().is_empty() => {
+                *rule = formula::bind(rule.trim(), &l.ds).map_err(|e| ApiError::new("formula", e))?;
+            }
             _ => {}
         }
         Ok(kind)

@@ -29,6 +29,7 @@ export function Icon(props: { name: IconName; size?: number; className?: string 
 export function stepIcon(type: string): IconName {
   switch (type) {
     case 'setMissing':
+    case 'markSkipped':
       return 'step-missing';
     case 'reverseCode':
       return 'step-reverse';

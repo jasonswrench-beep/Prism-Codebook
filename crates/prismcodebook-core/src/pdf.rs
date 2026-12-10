@@ -1213,6 +1213,7 @@ mod tests {
             scale: String::new(),
             options,
             blank: i % 3,
+            blank_reasons: Vec::new(),
             rows: 200,
             valid: 190,
             distinct: n_options,

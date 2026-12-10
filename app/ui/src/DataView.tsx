@@ -320,6 +320,11 @@ function VarPanel({ v, state }: { v: Variable; state: State }) {
           <p className="small">
             {p.valid} valid, {p.declaredMissing} declared missing, {p.systemMissing} system missing; {p.distinct} distinct values.
           </p>
+          {p.missingReasons.length > 0 && (
+            <p className="small">
+              Why values are system missing: {p.missingReasons.map(([why, n]) => `${why} (${n})`).join('; ')}.
+            </p>
+          )}
           {p.summary && (
             <table className="compact">
               <caption className="sr-only">Summary statistics</caption>

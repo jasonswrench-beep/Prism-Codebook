@@ -1217,3 +1217,81 @@ write.csv(sc, "scores-from-r.csv", row.names = FALSE, na = "")
         }
     }
 }
+
+#[test]
+fn skipped_questions_keep_their_reason_and_no_value_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    // Employed (1) people are asked about their job; others (2) skip it. Row 5 answered although the rule says it was
+    // skipped, row 6 did not say whether they are employed, and row 2 left one question blank.
+    let wave1 = dir.path().join("w1.csv");
+    std::fs::write(&wave1, "pid,employed,job_sat,job_hours
+p1,1,4,40
+p2,1,,38
+p3,2,,
+p4,2,,
+p5,2,3,
+p6,,,
+").unwrap();
+    let mut api = Api::new();
+    let s = call(&mut api, "project.create", json!({ "folder": dir.path().join("study"), "name": "Skips", "path": wave1 }));
+    let before = dir.path().join("before.csv");
+    call(&mut api, "export.csv", json!({ "path": before }));
+    let vars = ids(&s, &["job_sat", "job_hours"]);
+    let step = json!({ "type": "markSkipped", "vars": vars, "reason": "Not asked: not employed", "rule": "employed == 2" });
+
+    let p = call(&mut api, "step.preview", json!({ "step": step }));
+    assert_eq!((p["ok"].as_bool(), p["changedValues"].as_u64(), p["rowsAffected"].as_u64()), (Some(true), Some(0), Some(3)), "{}", p);
+    assert_eq!(p["samples"][0]["after"], "blank: Not asked: not employed");
+    let w = p["warnings"].to_string();
+    assert!(w.contains("Some rows where employed == 2 have an answer anyway: job_sat (1 row).") && w.contains("could not be decided for 2 blanks"), "{}", w);
+
+    call(&mut api, "step.apply", json!({ "step": step }));
+    let prof = |api: &mut Api, name: &str| -> Value { call(api, "profile.file", json!({}))["variables"].as_array().unwrap().iter().find(|v| v["name"] == name).unwrap()["missingReasons"].clone() };
+    assert_eq!(prof(&mut api, "job_sat"), json!([["Not asked: not employed", 2]]));
+    assert_eq!(prof(&mut api, "job_hours"), json!([["Not asked: not employed", 3]]));
+
+    // Every other blank: those with a reason keep it.
+    let out = call(&mut api, "step.apply", json!({ "step": { "type": "markSkipped", "vars": vars, "reason": "No answer" } }));
+    assert!(out["outcome"]["warnings"].to_string().contains("5 blanks already had a reason"), "{}", out["outcome"]);
+    assert_eq!(prof(&mut api, "job_sat"), json!([["No answer", 2], ["Not asked: not employed", 2]]));
+
+    // No value changed.
+    let after = dir.path().join("after.csv");
+    call(&mut api, "export.csv", json!({ "path": after }));
+    assert_eq!(std::fs::read(&before).unwrap(), std::fs::read(&after).unwrap());
+
+    // The exports explain it, and a format that cannot hold reasons says so.
+    call(&mut api, "export.all", json!({}));
+    let exports = dir.path().join("study").join("exports");
+    let cb = std::fs::read_to_string(exports.join("codebook.html")).unwrap();
+    assert!(cb.contains("Why rows are blank: No answer (2); Not asked: not employed (2)."), "{}", cb);
+    for (cmd, file) in [("export.spss", "x.sav"), ("export.stata", "x.dta"), ("export.xlsx", "x.xlsx")] {
+        let l = call(&mut api, cmd, json!({ "path": dir.path().join(file) }));
+        assert!(l["losses"].to_string().contains("reason"), "{}: {}", cmd, l);
+    }
+    let r = dir.path().join("recipe.R");
+    call(&mut api, "export.r", json!({ "path": r }));
+    assert!(std::fs::read_to_string(&r).unwrap().contains("Not asked: not employed"));
+
+    // A blank recoded to a value loses its reason; a recoded copy keeps the reasons of the blanks that stay.
+    let st = call(&mut api, "project.state", json!({}));
+    call(&mut api, "step.apply", json!({ "step": { "type": "recode", "var": var_id(&st, "job_sat"), "rules": [{ "from": { "match": "values", "values": [4] }, "to": { "to": "value", "value": 5 } }], "otherwise": "copy", "into": { "name": "sat2" } } }));
+    assert_eq!(prof(&mut api, "sat2"), json!([["No answer", 2], ["Not asked: not employed", 2]]));
+    call(&mut api, "step.apply", json!({ "step": { "type": "recode", "var": var_id(&st, "job_hours"), "rules": [{ "from": { "match": "systemMissing" }, "to": { "to": "value", "value": 0 } }], "otherwise": "copy" } }));
+    assert_eq!(prof(&mut api, "job_hours"), json!([]));
+
+    // The recipe marks the next wave by the same rule.
+    let recipe = dir.path().join("recipe.json");
+    call(&mut api, "recipe.export", json!({ "path": recipe }));
+    let wave2 = dir.path().join("w2.csv");
+    std::fs::write(&wave2, "pid,employed,job_sat,job_hours
+q1,2,,
+q2,1,5,20
+q3,2,,
+q4,2,,
+").unwrap();
+    let mut next = Api::new();
+    call(&mut next, "replay.start", json!({ "path": wave2, "recipePath": recipe }));
+    call(&mut next, "replay.accept", json!({ "folder": dir.path().join("study2") }));
+    assert_eq!(prof(&mut next, "job_sat"), json!([["Not asked: not employed", 3]]));
+}

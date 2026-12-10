@@ -174,6 +174,7 @@ export interface VarProfile {
   valid: number;
   declaredMissing: number;
   systemMissing: number;
+  missingReasons: [string, number][];
   distinct: number;
   freqs: Freq[];
   freqsTruncated: boolean;

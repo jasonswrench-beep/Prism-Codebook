@@ -11,6 +11,7 @@ import { parsePairs, toScalar } from './util';
 
 export const KINDS: { type: string; label: string }[] = [
   { type: 'setMissing', label: 'Set missing values' },
+  { type: 'markSkipped', label: 'Mark skipped questions' },
   { type: 'reverseCode', label: 'Reverse code' },
   { type: 'scaleScore', label: 'Scale score' },
   { type: 'recode', label: 'Recode values' },
@@ -198,6 +199,8 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
         const range = f.rangeLo && f.rangeHi ? [Number(f.rangeLo), Number(f.rangeHi)] : undefined;
         return { type, vars: needVars(), codes, range, blank: f.blank === 'valid' ? 'valid' : 'systemMissing' };
       }
+      case 'markSkipped':
+        return { type, vars: needVars(), reason: need('reason', 'why the questions were skipped'), rule: f.skipAll === 'yes' ? '' : need('rule', 'the rule, or choose every blank') };
       case 'reverseCode':
         return {
           type,
@@ -373,6 +376,25 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
                   <option value="valid">A valid, empty answer (text only)</option>
                 </select>
               </Field>
+            </>
+          )}
+          {type === 'markSkipped' && (
+            <>
+              <p className="muted small">Blanks keep no value and stay out of calculations; this records why they are blank. Answers are never changed.</p>
+              <Field label="Reason">
+                <input value={f.reason ?? ''} onChange={set('reason')} placeholder="Not asked: respondent is not employed" />
+              </Field>
+              <Field label="Which blanks">
+                <select value={f.skipAll ?? 'no'} onChange={set('skipAll')}>
+                  <option value="no">Blanks in rows where a rule is true</option>
+                  <option value="yes">Every blank that has no reason yet</option>
+                </select>
+              </Field>
+              {f.skipAll !== 'yes' && (
+                <Field label="Skipped where" hint="Use variable names; names with spaces go in `backticks`. A row where the rule cannot be decided is not marked. value(x) reads a declared code.">
+                  <input className="mono" value={f.rule ?? ''} onChange={set('rule')} placeholder="employed == 2" />
+                </Field>
+              )}
             </>
           )}
           {type === 'reverseCode' && (

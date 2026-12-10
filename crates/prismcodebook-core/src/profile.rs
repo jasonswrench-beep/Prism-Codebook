@@ -43,6 +43,8 @@ pub struct VarProfile {
     pub valid: usize,
     pub declared_missing: usize,
     pub system_missing: usize,
+    /// Why values are system missing, where a reason is known, most common first.
+    pub missing_reasons: Vec<(String, usize)>,
     pub distinct: usize,
     /// Most common values first (ties in value order), at most 50.
     pub freqs: Vec<Freq>,
@@ -230,6 +232,14 @@ pub fn profile_var(ds: &Dataset, col: &Column) -> VarProfile {
         }
     }
     let summary = if numeric { summarize(&nums) } else { None };
+    let mut why: BTreeMap<&str, usize> = BTreeMap::new();
+    for (r, x) in &col.sys_reasons {
+        if col.kind(*r) == CellKind::SystemMissing {
+            *why.entry(x.as_str()).or_insert(0) += 1;
+        }
+    }
+    let mut missing_reasons: Vec<(String, usize)> = why.into_iter().map(|(x, c)| (x.to_string(), c)).collect();
+    missing_reasons.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let chart_text = {
         let top: Vec<String> = freqs
             .iter()
@@ -260,6 +270,7 @@ pub fn profile_var(ds: &Dataset, col: &Column) -> VarProfile {
         valid,
         declared_missing: decl,
         system_missing: sys,
+        missing_reasons,
         distinct,
         freqs,
         freqs_truncated: truncated,

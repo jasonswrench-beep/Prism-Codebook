@@ -392,6 +392,13 @@ pub fn preview(ds: &Dataset, kind: &StepKind, next_id: &str) -> Preview {
                                 }
                             }
                         }
+                        // A blank given a reason has no new value, so its reason is shown.
+                        if matches!(kind, StepKind::MarkSkipped { .. }) {
+                            let new = w.sys_reasons.iter().filter(|(r, _)| !c.sys_reasons.contains_key(r));
+                            for (r, why) in new.take(12usize.saturating_sub(samples.len())) {
+                                samples.push(Sample { row: ds.rows[*r], variable: w.var.name.clone(), before: String::new(), after: format!("blank: {}", why) });
+                            }
+                        }
                     }
                 }
             }
@@ -491,6 +498,12 @@ pub fn describe_step(kind: &StepKind, ds: &Dataset) -> String {
             names(ds, &[var.clone()])
         ),
         StepKind::Flag { name, rule, .. } => format!("`{}` marks rows where {}", name, display(rule, ds)),
+        StepKind::MarkSkipped { vars, reason, rule } => format!(
+            "blanks of {} marked \"{}\"{}",
+            names(ds, vars),
+            reason.trim(),
+            if rule.trim().is_empty() { String::new() } else { format!(" where {}", display(rule.trim(), ds)) }
+        ),
         StepKind::ExcludeFlagged { flag } => format!("rows flagged by {} excluded", names(ds, &[flag.clone()])),
         StepKind::Stack { groups, index_name, index_values, .. } => format!(
             "{} stacked into one row per position ({}), with `{}` saying which",

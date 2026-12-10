@@ -36,6 +36,8 @@ pub struct Entry {
     pub options: Vec<OptionRow>,
     /// Rows with no value at all.
     pub blank: usize,
+    /// Why rows are blank, where a reason is known, with counts.
+    pub blank_reasons: Vec<(String, usize)>,
     pub rows: usize,
     pub valid: usize,
     pub distinct: usize,
@@ -135,6 +137,7 @@ pub fn build(ds: &Dataset, prov: &Provenance, title: &str) -> Codebook {
                 scale: scale_text(&v.scale),
                 options: options(v, &p),
                 blank: p.system_missing,
+                blank_reasons: p.missing_reasons.clone(),
                 rows: p.rows,
                 valid: p.valid,
                 distinct: p.distinct,
@@ -181,7 +184,7 @@ pub(crate) fn entry_meta(e: &Entry) -> String {
 }
 
 pub(crate) fn counts_line(e: &Entry) -> String {
-    format!(
+    let mut s = format!(
         "{} of {} rows have a valid value; {} {} blank (system missing). {} distinct value{}.",
         e.valid,
         e.rows,
@@ -189,7 +192,16 @@ pub(crate) fn counts_line(e: &Entry) -> String {
         if e.blank == 1 { "is" } else { "are" },
         e.distinct,
         if e.distinct == 1 { "" } else { "s" }
-    )
+    );
+    if !e.blank_reasons.is_empty() {
+        let known: usize = e.blank_reasons.iter().map(|x| x.1).sum();
+        let mut parts: Vec<String> = e.blank_reasons.iter().map(|(why, n)| format!("{} ({})", why, n)).collect();
+        if known < e.blank {
+            parts.push(format!("no reason recorded ({})", e.blank - known));
+        }
+        s.push_str(&format!(" Why rows are blank: {}.", parts.join("; ")));
+    }
+    s
 }
 
 /// The codebook as an accessible web page.
