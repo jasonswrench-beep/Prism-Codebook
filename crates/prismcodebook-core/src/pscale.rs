@@ -531,7 +531,7 @@ pub fn plan(scale: &ScaleFile, ds: &Dataset, mapping: &[(u32, String)], opts: &O
                     .filter_map(|(from, to)| labels.iter().find(|l| l.value == Scalar::Num(*from as f64)).map(|l| ValueLabel { value: Scalar::Num(*to as f64), label: l.label.clone() }))
                     .collect();
                 let rules: Vec<RecodeRule> = pairs.iter().map(|(from, to)| RecodeRule { from: RecodeFrom::Values { values: vec![Scalar::Num(*from as f64)] }, to: RecodeTo::Value { value: Scalar::Num(*to as f64) } }).collect();
-                let table = pairs.iter().map(|(a, b)| format!("{} to {}", a, b)).collect::<Vec<_>>().join(", ");
+                let table = pairs.iter().map(|(a, b)| if a == b { format!("{} stays {}", a, b) } else { format!("{} becomes {}", a, b) }).collect::<Vec<_>>().join(", ");
                 for v in vars {
                     let target = into(&v);
                     steps.push(Planned {
@@ -732,6 +732,11 @@ mod tests {
         let mapping = vec![(1, "v2".to_string()), (2, "v3".to_string())];
         let p = plan(&s, &d, &mapping, &Options::default()).unwrap();
         let rec = p.steps.iter().find(|x| matches!(x.kind, StepKind::Recode { .. })).unwrap();
+        assert!(rec.text.contains("(1 becomes 5, 2 becomes 4, 3 stays 3, 4 becomes 2, 5 becomes 1)"), "{}", rec.text);
+        match &rec.kind {
+            StepKind::Recode { rules, otherwise, .. } => assert!(crate::steps::describe_rules(rules, *otherwise).contains("2 became 4; 3 stayed 3;")),
+            _ => unreachable!(),
+        }
         match &rec.kind {
             StepKind::Recode { var, into, labels, .. } => {
                 assert_eq!(var, "gcs_2");

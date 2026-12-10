@@ -1428,7 +1428,7 @@ pub fn reverse_mapping(min: f64, max: f64) -> String {
     }
 }
 
-fn describe_rules(rules: &[RecodeRule], otherwise: Otherwise) -> String {
+pub(crate) fn describe_rules(rules: &[RecodeRule], otherwise: Otherwise) -> String {
     let mut parts: Vec<String> = rules
         .iter()
         .map(|r| {
@@ -1441,7 +1441,11 @@ fn describe_rules(rules: &[RecodeRule], otherwise: Otherwise) -> String {
                 RecodeTo::Value { value } => value.display(),
                 RecodeTo::SystemMissing => "system missing".into(),
             };
-            format!("{} became {}", from, to)
+            if from == to {
+                format!("{} stayed {}", from, to)
+            } else {
+                format!("{} became {}", from, to)
+            }
         })
         .collect();
     parts.push(match otherwise {
