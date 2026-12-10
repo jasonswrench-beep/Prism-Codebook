@@ -55,6 +55,7 @@ export function WavesView(props: { state: State; onMessage: (m: string) => void 
   const [changes, setChanges] = useState<{ id: string; list: string[] } | null>(null);
   const [notes, setNotes] = useState<{ path: string; notes: string[] } | null>(null);
   const [only, setOnly] = useState(false);
+  const [find, setFind] = useState('');
 
   const load = async () => {
     try {
@@ -86,7 +87,11 @@ export function WavesView(props: { state: State; onMessage: (m: string) => void 
     }
   };
 
-  const rows = cmp ? cmp.variables.filter((v) => !only || v.differences.length > 0) : [];
+  // A variable is found by its ID, its label or its name in any wave, so a renamed variable is found by either name.
+  const needle = find.trim().toLowerCase();
+  const found = (v: NonNullable<typeof cmp>['variables'][number]) =>
+    !needle || [v.id, v.name, v.label ?? '', ...v.waves.map((c) => c?.name ?? '')].some((t) => t.toLowerCase().includes(needle));
+  const rows = cmp ? cmp.variables.filter((v) => (!only || v.differences.length > 0) && found(v)) : [];
   const differing = cmp ? cmp.variables.filter((v) => v.differences.length > 0).length : 0;
   return (
     <main className="view" aria-labelledby="wv-title">
@@ -257,12 +262,15 @@ export function WavesView(props: { state: State; onMessage: (m: string) => void 
             <Icon name="compare" />
             The waves side by side
           </h2>
-          <label>
-            <input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> Only variables that differ between waves
-          </label>
+          <div className="wv-tools">
+            <input type="search" placeholder="Find a variable" aria-label="Find a variable by name, label or ID" value={find} onChange={(e) => setFind(e.target.value)} />
+            <label>
+              <input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> Only variables that differ between waves
+            </label>
+          </div>
           <table className="datatable waves">
             <caption>
-              {rows.length} variables. For each wave: valid values, declared missing and system missing; the mean and standard deviation of numbers; and the share
+              {rows.length === cmp.variables.length ? `${rows.length} variables` : `${rows.length} of ${cmp.variables.length} variables`}. For each wave: valid values, declared missing and system missing; the mean and standard deviation of numbers; and the share
               of each value for variables with value labels or few values.
             </caption>
             <thead>
@@ -284,7 +292,9 @@ export function WavesView(props: { state: State; onMessage: (m: string) => void 
                     {v.differences.map((d) => (
                       <div key={d} className="with-icon">
                         <Icon name="status-warn" />
-                        <Inline text={d} />
+                        <span>
+                          <Inline text={d} />
+                        </span>
                       </div>
                     ))}
                   </th>
@@ -295,6 +305,11 @@ export function WavesView(props: { state: State; onMessage: (m: string) => void 
               ))}
             </tbody>
           </table>
+          {rows.length === 0 && (
+            <p className="muted" role="status">
+              {needle ? `No variable${only ? ' that differs between waves' : ''} matches "${find.trim()}".` : 'No variable differs between waves.'}
+            </p>
+          )}
         </>
       )}
     </main>

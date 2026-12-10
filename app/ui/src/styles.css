@@ -1152,3 +1152,11 @@ ul.kindlist li {
 .viewhead .filename {
   font-size: inherit;
 }
+
+.wv-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 4px 0 8px;
+}
