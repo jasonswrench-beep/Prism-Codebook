@@ -439,21 +439,56 @@ pub fn plan(scale: &ScaleFile, ds: &Dataset, mapping: &[(u32, String)], opts: &O
     let items: Vec<String> = item_name.values().cloned().collect();
     let mut steps = Vec::new();
 
-    // 1. Value labels from the response points.
+    // 1. Item wording as the label of each item that has none yet (Jason, 2026-12-10: when unlabelled).
+    let mut item_number: std::collections::BTreeMap<&str, u32> = Default::default();
+    for (n, name) in &item_name {
+        item_number.insert(name.as_str(), *n);
+        let wording = scale.items.iter().find(|i| i.number == *n).map(|i| i.wording()).unwrap_or_default();
+        let unlabelled = ds.by_name(name).map(|c| c.var.label.trim().is_empty()).unwrap_or(false);
+        if unlabelled && !wording.is_empty() {
+            steps.push(Planned { text: format!("Label `{}` \"{}\".", name, wording), kind: StepKind::Relabel { var: name.clone(), label: wording } });
+        }
+    }
+
+    // 2. Value labels from the response points. An item with its own two ends (a semantic differential) takes them
+    // as the labels of the lowest and highest points (Jason, 2026-12-10).
     let labels: Vec<ValueLabel> = r
         .values
         .iter()
         .zip(r.labels.iter().chain(std::iter::repeat(&None)))
         .filter_map(|(v, l)| l.as_ref().filter(|l| !l.trim().is_empty()).map(|l| ValueLabel { value: Scalar::Num(*v as f64), label: l.trim().to_string() }))
         .collect();
-    if !labels.is_empty() {
+    let ends = |name: &str| -> Option<(String, String)> {
+        let it = scale.items.iter().find(|i| Some(&i.number) == item_number.get(name))?;
+        match (it.left.as_deref().map(str::trim), it.right.as_deref().map(str::trim)) {
+            (Some(l), Some(r)) if !l.is_empty() && !r.is_empty() => Some((l.to_string(), r.to_string())),
+            _ => None,
+        }
+    };
+    let shared: Vec<String> = items.iter().filter(|n| ends(n).is_none()).cloned().collect();
+    if !labels.is_empty() && !shared.is_empty() {
         steps.push(Planned {
-            text: format!("Label the {} response points of {}.", labels.len(), names_list(&items)),
-            kind: StepKind::SetValueLabels { vars: items.clone(), labels: labels.clone() },
+            text: format!("Label the {} response points of {}.", labels.len(), names_list(&shared)),
+            kind: StepKind::SetValueLabels { vars: shared.clone(), labels: labels.clone() },
         });
     }
+    for name in &items {
+        if let Some((left, right)) = ends(name) {
+            let mut own: Vec<ValueLabel> = labels.iter().filter(|l| l.value != Scalar::Num(lo) && l.value != Scalar::Num(hi)).cloned().collect();
+            own.insert(0, ValueLabel { value: Scalar::Num(lo), label: left.clone() });
+            own.push(ValueLabel { value: Scalar::Num(hi), label: right.clone() });
+            own.sort_by(|a, b| match (&a.value, &b.value) {
+                (Scalar::Num(x), Scalar::Num(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+                _ => std::cmp::Ordering::Equal,
+            });
+            steps.push(Planned {
+                text: format!("Label the ends of `{}`: {} = {}, {} = {}.", name, fmt(lo), left, fmt(hi), right),
+                kind: StepKind::SetValueLabels { vars: vec![name.clone()], labels: own },
+            });
+        }
+    }
 
-    // 2. Scale membership, for the scale and each subscale.
+    // 3. Scale membership, for the scale and each subscale.
     steps.push(Planned {
         text: format!("Mark {} as items of \"{}\", on a {} to {} response scale.", names_list(&items), scale.title, fmt(lo), fmt(hi)),
         kind: StepKind::SetScale { vars: items.clone(), scale: scale.title.clone(), min: Some(lo), max: Some(hi) },
@@ -471,7 +506,7 @@ pub fn plan(scale: &ScaleFile, ds: &Dataset, mapping: &[(u32, String)], opts: &O
         });
     }
 
-    // 3. Reverse coding.
+    // 4. Reverse coding.
     let suggested: Vec<u32> = scale.items.iter().filter(|i| i.reverse.state == ReverseState::Suggested).map(|i| i.number).collect();
     if !suggested.is_empty() && !opts.include_suggested {
         notes.push(format!(
@@ -549,7 +584,7 @@ pub fn plan(scale: &ScaleFile, ds: &Dataset, mapping: &[(u32, String)], opts: &O
         }
     }
 
-    // 4. Scores.
+    // 5. Scores.
     if opts.scores {
         if !(opts.min_answered > 0.0 && opts.min_answered <= 1.0) {
             return Err("the share of items that must be answered is between 0 and 1".into());
@@ -619,7 +654,7 @@ pub fn bind_names(kind: &StepKind, ds: &Dataset) -> Result<StepKind, String> {
     let mut k = kind.clone();
     match &mut k {
         StepKind::SetValueLabels { vars, .. } | StepKind::SetScale { vars, .. } | StepKind::ReverseCode { vars, .. } => *vars = ids(vars)?,
-        StepKind::Recode { var, .. } => *var = id(var)?,
+        StepKind::Recode { var, .. } | StepKind::Relabel { var, .. } => *var = id(var)?,
         StepKind::ScaleScore { items, .. } => *items = ids(items)?,
         _ => {}
     }
@@ -685,6 +720,12 @@ mod tests {
         let d = ds();
         let mapping: Vec<(u32, String)> = suggest(&s, &d, None).into_iter().map(|m| (m.number, m.var.unwrap())).collect();
         let p = plan(&s, &d, &mapping, &Options::default()).unwrap();
+        // Each unlabelled item first takes its wording as its label.
+        match &p.steps[0].kind {
+            StepKind::Relabel { var, label } => assert_eq!((var.as_str(), label.as_str()), ("gcs_1", "I water the plants on time.")),
+            k => panic!("{:?}", k),
+        }
+        let p = Plan { steps: p.steps.into_iter().filter(|x| !matches!(x.kind, StepKind::Relabel { .. })).collect(), notes: p.notes };
         let kinds: Vec<&str> = p.steps.iter().map(|x| x.kind.type_name()).collect();
         assert_eq!(kinds, vec!["Set value labels", "Set scale membership", "Set scale membership", "Set scale membership", "Reverse code", "Scale score", "Scale score", "Scale score"]);
         // Only the confirmed reversal is applied; the suggested one is named in a note.
@@ -723,6 +764,32 @@ mod tests {
             }
             k => panic!("{:?}", k),
         }
+    }
+
+    #[test]
+    fn a_label_the_file_has_is_kept_and_differential_ends_label_each_item() {
+        let mut d = ds();
+        d.columns[1].var.label = "Watering".into();
+        let s = parse(SCALE).unwrap();
+        let mapping = vec![(1, "v2".to_string()), (2, "v3".to_string())];
+        let p = plan(&s, &d, &mapping, &Options::default()).unwrap();
+        let relabelled: Vec<&str> = p.steps.iter().filter_map(|x| match &x.kind { StepKind::Relabel { var, .. } => Some(var.as_str()), _ => None }).collect();
+        assert_eq!(relabelled, vec!["gcs_2"]);
+
+        let sd = SCALE
+            .replace(r#"{ "number": 1, "text": "I water the plants on time." }"#, r#"{ "number": 1, "text": "", "left": "Dry", "right": "Lush" }"#)
+            .replace(r#"{ "number": 2, "text": "I forget to weed.", "reverse": { "state": "confirmed" } }"#, r#"{ "number": 2, "text": "", "left": "Wild", "right": "Neat", "reverse": { "state": "confirmed" } }"#);
+        let s = parse(&sd).unwrap();
+        let p = plan(&s, &ds(), &mapping, &Options::default()).unwrap();
+        let label_steps: Vec<(&Vec<String>, &Vec<ValueLabel>)> = p.steps.iter().filter_map(|x| match &x.kind { StepKind::SetValueLabels { vars, labels } => Some((vars, labels)), _ => None }).collect();
+        assert_eq!(label_steps.len(), 2, "one label step per item with its own ends");
+        let (vars, labels) = label_steps[0];
+        assert_eq!(vars, &vec!["gcs_1".to_string()]);
+        assert_eq!(labels.first().unwrap(), &ValueLabel { value: Scalar::Num(1.0), label: "Dry".into() });
+        assert_eq!(labels.last().unwrap(), &ValueLabel { value: Scalar::Num(5.0), label: "Lush".into() });
+        assert!(labels.iter().any(|l| l.label == "Neither"), "the middle points keep the shared labels");
+        assert!(p.steps.iter().any(|x| x.text == "Label `gcs_1` \"Dry / Lush\"."));
+        assert!(p.steps.iter().any(|x| x.text.contains("Label the ends of `gcs_2`: 1 = Wild, 5 = Neat.")));
     }
 
     #[test]
