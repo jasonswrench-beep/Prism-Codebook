@@ -21,6 +21,8 @@ Everything runs on your computer. Nothing is sent anywhere.
 
 ## Using it
 
+The [user guide](docs/USER-GUIDE.md) explains every screen and step, and starts with a ten-minute exercise on made-up data.
+
 | Script | What it does |
 |---|---|
 | `RUN PRISM CODEBOOK.bat` | Starts the window from the source. The first start compiles it, which takes a few minutes. |
@@ -47,7 +49,7 @@ prismcodebook replay --recipe recipe.json --source wave2.csv --out wave2-project
 | `app/ui` | The interface (React and TypeScript) |
 | `app/src-tauri` | The desktop window |
 | `tests/fixtures` | Synthetic test files, written by `tools/make_fixtures.py` (and the Stata files by `tools/make_stata_fixtures.do`). No real study data is ever committed. |
-| `docs` | [Decisions made while building](docs/DECISIONS.md) and the command reference |
+| `docs` | The [user guide](docs/USER-GUIDE.md), [decisions made while building](docs/DECISIONS.md) and the command reference |
 
 ## Licence
 
