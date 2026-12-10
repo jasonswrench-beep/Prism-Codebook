@@ -4,6 +4,8 @@ Prism Codebook prepares survey and other quantitative data for analysis. You bri
 
 This guide follows the program as it is today. What is not there yet is listed at the end.
 
+An illustrated version, with a picture of each screen, is in [`docs/illustrated-guide`](illustrated-guide/README.md): the [User Guide](illustrated-guide/Prism%20Codebook%20User%20Guide.pdf) and a one-page-per-task [Quick Start](illustrated-guide/Prism%20Codebook%20Quick%20Start.pdf).
+
 ## Contents
 
 1. [Before you start](#before-you-start)
@@ -401,7 +403,6 @@ Masking lowers the risk that someone is recognised. It does not remove it, and t
 ## What is not there yet
 
 - A published download. The Windows installer can be built but is not released yet.
-- A version of this guide with pictures of each screen.
 - A tested Mac version.
 - Formulas and formatting from Excel workbooks are not kept. Only the values are read.
 - Stata files from Stata 7 and earlier are not read.
