@@ -40,6 +40,22 @@ pub struct Step {
     pub applied: String,
     #[serde(default = "active")]
     pub status: StepStatus,
+    /// The highest number an edit took away from a variable this step created, so the number is never used again for
+    /// another variable. 0 when no edit did.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub last_created: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// A version that undid or redid another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Change {
+    Undo,
+    Redo,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,6 +64,8 @@ pub struct VersionEntry {
     pub version: u32,
     pub date: String,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<Change>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,6 +79,10 @@ pub struct Recipe {
     pub steps: Vec<Step>,
     #[serde(default)]
     pub history: Vec<VersionEntry>,
+    /// The highest step number in use when a step was last removed or undone. A step's number is never used again, so
+    /// a variable of another wave with the same ID is always the same variable.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub last_step: usize,
 }
 
 impl Recipe {
@@ -72,7 +94,8 @@ impl Recipe {
             created: now.into(),
             import,
             steps: Vec::new(),
-            history: vec![VersionEntry { version: 1, date: now.into(), summary: "Imported the source file.".into() }],
+            history: vec![VersionEntry { version: 1, date: now.into(), summary: "Imported the source file.".into(), change: None }],
+            last_step: 0,
         }
     }
 
@@ -92,14 +115,18 @@ impl Recipe {
         serde_json::to_string_pretty(self).expect("a recipe always serializes") + "\n"
     }
 
-    fn bump(&mut self, now: &str, summary: String) {
+    pub(crate) fn bump(&mut self, now: &str, summary: String) {
         self.version += 1;
-        self.history.push(VersionEntry { version: self.version, date: now.into(), summary });
+        self.history.push(VersionEntry { version: self.version, date: now.into(), summary, change: None });
+    }
+
+    /// The highest step number this recipe has ever used, as far as it knows.
+    pub fn highest_step(&self) -> usize {
+        self.steps.iter().filter_map(|s| s.id.strip_prefix('s').and_then(|x| x.parse::<usize>().ok())).max().unwrap_or(0).max(self.last_step)
     }
 
     pub fn next_step_id(&self) -> String {
-        let n = self.steps.iter().filter_map(|s| s.id.strip_prefix('s').and_then(|x| x.parse::<usize>().ok())).max().unwrap_or(0);
-        format!("s{}", n + 1)
+        format!("s{}", self.highest_step() + 1)
     }
 }
 
@@ -291,33 +318,10 @@ pub fn add_step(recipe: &mut Recipe, ds: &mut Dataset, kind: StepKind, note: Opt
     let mut work = ds.clone();
     let outcome = steps::apply(&kind, &id, &creates, &mut work)?;
     let summary = format!("Added step {}: {}", id, outcome.summary);
-    recipe.steps.push(Step { id, kind, creates, expects, note: note.filter(|n| !n.trim().is_empty()), applied: now.into(), status: StepStatus::Active });
+    recipe.steps.push(Step { id, kind, creates, expects, note: note.filter(|n| !n.trim().is_empty()), applied: now.into(), status: StepStatus::Active, last_created: 0 });
     recipe.bump(now, summary);
     *ds = work;
     Ok(outcome)
-}
-
-/// Removes a step, if the steps after it still run without it.
-pub fn remove_step(recipe: &Recipe, raw: &RawTable, step: &str, now: &str) -> Result<Recipe, String> {
-    let mut r = recipe.clone();
-    let pos = r.steps.iter().position(|s| s.id == step).ok_or_else(|| format!("there is no step {}", step))?;
-    let removed = r.steps.remove(pos);
-    let (_, run, _) = run(&r, raw, &Decisions::default());
-    if let Some(at) = run.stopped_at {
-        let why = run
-            .steps
-            .iter()
-            .find(|l| l.step == at)
-            .map(|l| match &l.result {
-                StepResult::Stopped { diffs } => diffs.iter().map(|d| format!("{}: {}", d.var, d.what)).collect::<Vec<_>>().join("; "),
-                StepResult::Failed { error } => error.clone(),
-                _ => String::new(),
-            })
-            .unwrap_or_default();
-        return Err(format!("step {} depends on step {} ({}); remove it first", at, step, why));
-    }
-    r.bump(now, format!("Removed step {} ({}).", removed.id, removed.kind.type_name()));
-    Ok(r)
 }
 
 /// Changes a step's note.

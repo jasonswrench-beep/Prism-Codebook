@@ -21,6 +21,7 @@ pub mod report;
 pub mod model;
 pub mod recipe;
 pub mod reshape;
+pub mod revise;
 pub mod steps;
 pub mod table;
 pub mod template;

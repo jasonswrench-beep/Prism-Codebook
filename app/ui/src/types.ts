@@ -130,6 +130,9 @@ export interface State {
     steps: StepView[];
     history: { version: number; date: string; summary: string }[];
     nextStep: string;
+    /** The change that Undo or Redo would act on, in the words of the history. */
+    undo?: string | null;
+    redo?: string | null;
   };
   variables: Variable[];
   run: Run;
@@ -221,6 +224,30 @@ export interface Preview {
   newVariables: string[];
   samples: { row: number; variable: string; before: string; after: string }[];
   warnings: string[];
+  /** For an edited step: how the final data change. */
+  effect?: Effect | null;
+}
+
+export interface Effect {
+  rowsBefore: number;
+  rowsAfter: number;
+  rowsLeftOut: number;
+  rowsBroughtIn: number;
+  changed: { name: string; values: number }[];
+  added: string[];
+  removed: string[];
+  described: string[];
+}
+
+/** A step opened for editing, with the variables as they are just before it runs. */
+export interface OpenStep {
+  id: string;
+  title: string;
+  step: StepKind;
+  note?: string | null;
+  status: StepView['status'];
+  variables: Variable[];
+  rows: number;
 }
 
 export interface Decisions {

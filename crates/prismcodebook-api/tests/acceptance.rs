@@ -409,6 +409,15 @@ fn r_export_repeats_every_step() {
     call(&mut api, "step.apply", json!({ "step": { "type": "flagStraightline", "name": "straight", "items": ids(&state, &TRUST), "minAnswered": 4 } }));
     call(&mut api, "step.apply", json!({ "step": { "type": "flagAttention", "name": "inattentive", "var": var_id(&state, "attn_check"), "correct": [4] } }));
     call(&mut api, "step.apply", json!({ "step": { "type": "rename", "var": var_id(&state, "age"), "name": "age_years" } }));
+    // An edited step, whose created variables are no longer numbered in a row, and a moved one.
+    let st = call(&mut api, "project.state", json!({}));
+    let find = |t: &str| st["recipe"]["steps"].as_array().unwrap().iter().find(|s| s["step"]["type"] == t).unwrap().clone();
+    let (split, rename) = (find("splitMultiple"), find("rename"));
+    let mut kind = split["step"].clone();
+    kind["options"] = json!(["email", "text", "post"]);
+    call(&mut api, "step.edit", json!({ "id": split["id"], "step": kind }));
+    let m = call(&mut api, "step.move", json!({ "id": rename["id"], "to": 0 }));
+    assert_eq!(m["state"]["recipe"]["steps"][0]["id"], rename["id"]);
     let path = dir.path().join("recipe.R");
     call(&mut api, "export.r", json!({ "path": path }));
     let r = std::fs::read_to_string(&path).unwrap();

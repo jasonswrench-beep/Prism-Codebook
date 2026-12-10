@@ -10,6 +10,7 @@ export type IconName =
   | 'project-new' | 'project-open' | 'file-add' | 'source-locked'
   | 'step-missing' | 'step-reverse' | 'step-score' | 'step-recode' | 'step-compute' | 'step-flag' | 'step-exclude'
   | 'step-stack' | 'step-merge' | 'step-label' | 'step-convert'
+  | 'undo' | 'redo' | 'edit' | 'move-up' | 'move-down'
   | 'preview' | 'apply' | 'remove' | 'template' | 'adopt' | 'compare'
   | 'status-ok' | 'status-warn' | 'status-error';
 

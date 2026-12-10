@@ -84,6 +84,29 @@ export function App() {
     }
   }
 
+  async function undo(cmd: 'recipe.undo' | 'recipe.redo') {
+    const r = await run(() => call<{ summary: string; state: State }>(cmd));
+    if (r) onState(r.state, r.summary);
+  }
+
+  // Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z), except while typing, where they act on the text.
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  keys.current = (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || !state?.open || importing || busy) return;
+    const t = e.target as HTMLElement | null;
+    if (t?.closest('textarea, select, [contenteditable], input:not([type=checkbox]):not([type=radio])')) return;
+    const k = e.key.toLowerCase();
+    const cmd = k === 'y' || (k === 'z' && e.shiftKey) ? 'recipe.redo' : k === 'z' ? 'recipe.undo' : null;
+    if (!cmd) return;
+    e.preventDefault();
+    if (cmd === 'recipe.undo' ? state.recipe.undo : state.recipe.redo) void undo(cmd);
+  };
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => keys.current(e);
+    window.addEventListener('keydown', f);
+    return () => window.removeEventListener('keydown', f);
+  }, []);
+
   if (importing)
     return (
       <Shell busy={busy} error={error} message={message}>
@@ -161,6 +184,14 @@ export function App() {
         </span>
         <div className="row gap">
           <ThemeSwitch />
+          <button type="button" onClick={() => undo('recipe.undo')} disabled={busy || !state.recipe.undo} title={state.recipe.undo ? `Undo: ${state.recipe.undo}` : 'Nothing to undo'}>
+            <Icon name="undo" />
+            Undo
+          </button>
+          <button type="button" onClick={() => undo('recipe.redo')} disabled={busy || !state.recipe.redo} title={state.recipe.redo ? `Redo: ${state.recipe.redo}` : 'Nothing to redo'}>
+            <Icon name="redo" />
+            Redo
+          </button>
           <button type="button" onClick={() => replayNew(false)} disabled={busy}>
             <Icon name="tab-replay" />
             Replay on a new wave

@@ -93,6 +93,14 @@ Choices made in the build that the specification left open, with the reason. Any
 
 68. **User guide (Jason, 2026-12-10: write it now; the illustrated one waits for the installer).** `docs/USER-GUIDE.md` is text only and follows the program as it is. Its first exercise uses the synthetic files in `tests/fixtures`, and the numbers it quotes were read from the program. The full version with captured screens, made with OpenStage Capture, is made only after an installer has been built. A change to a screen or a step changes the guide in the same commit.
 
+69. **Undo, editing and reordering steps (Jason, 2026-12-10: add them).** Each is a new recipe version, tried on the source first and refused with the step and the reason when a step could no longer run.
+    - *Undo and redo* bring back an earlier version's steps as a new version, marked as an undo or redo, so the history and the cleaning report keep what was done and what was undone. They work after a project is reopened. A new change ends what could be redone. Decisions made when a new file was accepted are not undone, because the recipe would no longer fit that file.
+    - *Editing* keeps a step's place, number and kind. The preview shows the step's own effect and the effect on the final data. A variable the step still creates keeps its ID, matched by what it is (the item reversed, the option split, the column merged) and not by its position, so a later step never reads another variable in its place. The form is checked against the saved settings when it opens; a step it cannot show exactly is not edited there.
+    - *Moving* a step happens at once when the final data stay the same, and after a confirmation that lists the differences when they do not.
+    - Step and created-variable numbers are never used again after a removal, an edit or an undo, because waves are matched by variable ID.
+    - The recipe cannot be changed while a replay of it is in progress, because accepting the replay would lose the change.
+    - In typed lists a backslash before `;` makes it part of the text, as in dictionary templates.
+
 ## Questions for Jason
 
 - **Repository and institution rules for the disclosure review** (Jason, 2026-12-08: not yet; there is not enough to go on). The review stays general and applies no repository or institution rules. When a specific repository, journal or ethics board asks for its own checks, bring their written rules and they can be added as a named target.

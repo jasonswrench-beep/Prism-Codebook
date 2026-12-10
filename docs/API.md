@@ -29,6 +29,11 @@ At most one project is open at a time. Commands that need one fail with code `pr
 |---|---|---|
 | `step.preview` | `step` (a step kind with its settings) | What the step would change: a summary, counts and a sample of values before and after. Nothing is changed |
 | `step.apply` | `step`, optional `note` | The new state. The step is added to the recipe and a new recipe version is saved in `recipe-versions/` |
+| `step.open` | `id` | A step for editing: `{ id, title, step, note, status, variables, rows }`, with names in its formula and the variables and rows as they are just before it runs |
+| `step.preview` with `id` | `id`, `step`, optional `note` | The preview of an edited step where it stands, with `effect`: how the final data change once every later step has run again (`rowsBefore`, `rowsAfter`, `rowsLeftOut`, `rowsBroughtIn`, `changed` with values by variable, `added`, `removed`, `described`). Not `ok` when a later step could no longer run |
+| `step.edit` | `id`, `step`, optional `note` | Changes the step where it stands and returns `{ effect, state }`. Refused when the kind differs, nothing changed, or a later step could no longer run. A skipped step runs again. Variables it still creates keep their IDs |
+| `step.move` | `id`, `to` (the new place, from 0), optional `confirm` | Refused, with the step and the reason, when the steps cannot run in that order. When the final data would change, returns `{ needsConfirm, effect }` and moves only with `confirm`. Otherwise `{ effect, state }` |
+| `recipe.undo`, `recipe.redo` | none | Brings back the steps of the version before the last change, or of the change last undone, as a new version: `{ summary, state }`. The state's `recipe.undo` and `recipe.redo` hold the change each would act on, or null. Decisions made when a new file was accepted are not undone |
 | `step.remove` | `id` | The new state. A step that a later step needs (a variable it creates or a value it sets) cannot be removed: the recipe is run without it first, and if a later step would stop, the removal is refused with the reason |
 | `step.note` | `id`, `note` | The new state |
 

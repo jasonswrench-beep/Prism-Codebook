@@ -62,6 +62,7 @@ use prismcodebook_core::pscale;
 use prismcodebook_core::share;
 use prismcodebook_core::recipe::{self, cell_text, describe_step, Decisions, Recipe, Run};
 use prismcodebook_core::report::{self, ReplayReport};
+use prismcodebook_core::revise;
 use prismcodebook_core::steps::{describe_missing, StepKind};
 use prismcodebook_core::adopt;
 use prismcodebook_core::template;
@@ -187,6 +188,11 @@ impl Api {
 
     pub fn call(&mut self, cmd: &str, args: Value) -> R<Value> {
         let a = if args.is_null() { json!({}) } else { args };
+        // Accepting a replay replaces the recipe with the one the replay started from, so a change made meanwhile
+        // would be lost.
+        if CHANGES_RECIPE.contains(&cmd) && self.replay.as_ref().is_some_and(|r| r.from_project) {
+            return Err(ApiError::new("replay", "a replay of this recipe is in progress; accept or cancel it on the Replay tab before changing the recipe"));
+        }
         match cmd {
             "import.preview" => self.import_preview(&a),
             "project.create" => self.project_create(&a),
@@ -214,6 +220,12 @@ impl Api {
                 let b = formula::bind(s_arg(&a, "text")?, &l.ds).map_err(|e| ApiError::new("formula", e))?;
                 Ok(json!({ "bound": b, "display": formula::display(&b, &l.ds) }))
             }
+            "step.open" => self.step_open(&a),
+            "step.edit" => self.step_edit(&a),
+            "step.move" => self.step_move(&a),
+            "recipe.undo" => self.restore(recipe::Change::Undo),
+            "recipe.redo" => self.restore(recipe::Change::Redo),
+            "step.preview" if opt_s(&a, "id").is_some() => self.step_preview_edit(&a),
             "step.preview" => {
                 let kind = self.step_from(&a)?;
                 let l = self.l()?;
@@ -224,7 +236,7 @@ impl Api {
             "step.remove" => {
                 let id = s_arg(&a, "id")?.to_string();
                 let l = self.loaded.as_mut().ok_or_else(no_project)?;
-                let r = recipe::remove_step(&l.project.recipe, &l.raw, &id, &now()).map_err(|e| ApiError::new("step", e))?;
+                let r = revise::remove_step(&l.project.recipe, &l.raw, &id, &now()).map_err(|e| ApiError::new("step", e))?;
                 l.project.recipe = r;
                 l.project.save_recipe()?;
                 self.rerun()?;
@@ -389,14 +401,18 @@ impl Api {
     }
 
     fn step_from(&self, a: &Value) -> R<StepKind> {
-        let l = self.l()?;
+        self.step_for(a, &self.l()?.ds)
+    }
+
+    /// The step in the arguments, with the names in its formula bound to the variables of `ds`.
+    fn step_for(&self, a: &Value, ds: &Dataset) -> R<StepKind> {
         let mut kind: StepKind = serde_json::from_value(a.get("step").cloned().unwrap_or(Value::Null)).map_err(|e| ApiError::new("args", format!("the step could not be read: {}", e)))?;
         match &mut kind {
             StepKind::Compute { formula: f, .. } | StepKind::Flag { rule: f, .. } => {
-                *f = formula::bind(f, &l.ds).map_err(|e| ApiError::new("formula", e))?;
+                *f = formula::bind(f, ds).map_err(|e| ApiError::new("formula", e))?;
             }
             StepKind::MarkSkipped { rule, .. } if !rule.trim().is_empty() => {
-                *rule = formula::bind(rule.trim(), &l.ds).map_err(|e| ApiError::new("formula", e))?;
+                *rule = formula::bind(rule.trim(), ds).map_err(|e| ApiError::new("formula", e))?;
             }
             _ => {}
         }
@@ -508,6 +524,7 @@ impl Api {
                 version: base + 1,
                 date: stamp.clone(),
                 summary: format!("Added steps {} to {} from the Prism Survey scale \"{}\": {}", first, last, scale.title, plan.steps.iter().map(|p| p.text.trim_end_matches('.').to_string()).collect::<Vec<_>>().join("; ")),
+                change: None,
             });
         }
         l.project.recipe = recipe;
@@ -701,7 +718,7 @@ impl Api {
         out.recipe.history.retain(|h| h.version <= base);
         out.recipe.version = base + 1;
         let span = if first == last { format!("step {}", first) } else { format!("steps {} to {}", first, last) };
-        out.recipe.history.push(recipe::VersionEntry { version: base + 1, date: stamp, summary: format!("Added {} from {}", span, from) });
+        out.recipe.history.push(recipe::VersionEntry { version: base + 1, date: stamp, summary: format!("Added {} from {}", span, from), change: None });
         l.project.recipe = out.recipe;
         l.project.save_recipe()?;
         self.rerun()?;
@@ -736,6 +753,7 @@ impl Api {
                 version: base + 1,
                 date: stamp.clone(),
                 summary: format!("Added steps {} to {} from the dictionary template {}", first, last, file),
+                change: None,
             });
         }
         l.project.recipe = recipe;
@@ -945,6 +963,104 @@ impl Api {
         Ok(json!({ "outcome": outcome, "state": self.state()? }))
     }
 
+    /// A step as it can be edited: its settings with names in its formula, and the variables as they are just before
+    /// it runs.
+    fn step_open(&self, a: &Value) -> R<Value> {
+        let id = s_arg(a, "id")?;
+        let l = self.l()?;
+        let before = revise::before(&l.project.recipe, &l.raw, id).map_err(|e| ApiError::new("step", e))?;
+        let st = l.project.recipe.steps.iter().find(|s| s.id == id).ok_or_else(|| ApiError::new("step", format!("there is no step {}", id)))?;
+        let mut kind = st.kind.clone();
+        if let StepKind::Compute { formula: f, .. } | StepKind::Flag { rule: f, .. } | StepKind::MarkSkipped { rule: f, .. } = &mut kind {
+            *f = formula::display(f, &before);
+        }
+        Ok(json!({ "id": st.id, "title": st.kind.type_name(), "step": kind, "note": st.note, "status": st.status, "variables": variables_json(&before), "rows": before.n_rows() }))
+    }
+
+    fn revise_edit(&self, a: &Value) -> R<(Dataset, StepKind, Result<revise::Revised, String>)> {
+        let id = s_arg(a, "id")?;
+        let l = self.l()?;
+        let before = revise::before(&l.project.recipe, &l.raw, id).map_err(|e| ApiError::new("step", e))?;
+        let kind = self.step_for(a, &before)?;
+        let r = revise::edit_step(&l.project.recipe, &l.raw, id, kind.clone(), opt_s(a, "note"), &now());
+        Ok((before, kind, r))
+    }
+
+    /// What an edited step would do where it stands, and how the final data would change once the later steps have
+    /// run again.
+    fn step_preview_edit(&self, a: &Value) -> R<Value> {
+        let (before, kind, r) = self.revise_edit(a)?;
+        let mut p = recipe::preview(&before, &kind, s_arg(a, "id")?);
+        let mut effect = None;
+        match r {
+            Ok(r) => effect = Some(revise::effect(&self.l()?.ds, &r.ds)),
+            Err(e) if p.ok => {
+                p.ok = false;
+                p.error = Some(e);
+            }
+            Err(_) => {}
+        }
+        let mut v = serde_json::to_value(p).unwrap();
+        v["effect"] = json!(effect);
+        Ok(v)
+    }
+
+    fn step_edit(&mut self, a: &Value) -> R<Value> {
+        let (_, _, r) = self.revise_edit(a)?;
+        let r = r.map_err(|e| ApiError::new("step", e))?;
+        let effect = revise::effect(&self.l()?.ds, &r.ds);
+        self.keep(r)?;
+        Ok(json!({ "effect": effect, "state": self.state()? }))
+    }
+
+    /// Moves a step. When the final data would change, says how and changes nothing until called with `confirm`.
+    fn step_move(&mut self, a: &Value) -> R<Value> {
+        let to = a.get("to").and_then(|v| v.as_u64()).ok_or_else(|| ApiError::new("args", "`to` is required"))? as usize;
+        let l = self.l()?;
+        let r = revise::move_step(&l.project.recipe, &l.raw, s_arg(a, "id")?, to, &now()).map_err(|e| ApiError::new("step", e))?;
+        let effect = revise::effect(&l.ds, &r.ds);
+        if !effect.is_empty() && !a.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return Ok(json!({ "needsConfirm": true, "effect": effect }));
+        }
+        self.keep(r)?;
+        Ok(json!({ "effect": effect, "state": self.state()? }))
+    }
+
+    /// The change that can be undone or redone, when the version it brings back is stored in this project (a project
+    /// started from another recipe has only its own versions).
+    fn target(&self, change: recipe::Change) -> Option<revise::Target> {
+        let p = &self.loaded.as_ref()?.project;
+        let t = match change {
+            recipe::Change::Undo => revise::undo_target(&p.recipe),
+            recipe::Change::Redo => revise::redo_target(&p.recipe),
+        }?;
+        p.has_version(t.restore).then_some(t)
+    }
+
+    fn restore(&mut self, change: recipe::Change) -> R<Value> {
+        let l = self.l()?;
+        let t = self.target(change).ok_or_else(|| ApiError::new("undo", if change == recipe::Change::Undo { "there is nothing to undo" } else { "there is nothing to redo" }))?;
+        let stored = l.project.recipe_version(t.restore)?;
+        let r = revise::restore(&l.project.recipe, &l.raw, &stored, &t, change, &now()).map_err(|e| ApiError::new("undo", e))?;
+        let summary = r.recipe.history.last().map(|h| h.summary.clone()).unwrap_or_default();
+        self.keep(r)?;
+        Ok(json!({ "summary": summary, "state": self.state()? }))
+    }
+
+    /// Saves a changed recipe and takes over the data it gave.
+    fn keep(&mut self, r: revise::Revised) -> R<()> {
+        let l = self.loaded.as_mut().ok_or_else(no_project)?;
+        let old = std::mem::replace(&mut l.project.recipe, r.recipe);
+        if let Err(e) = l.project.save_recipe() {
+            l.project.recipe = old;
+            return Err(e.into());
+        }
+        drop_later(std::mem::replace(&mut l.ds, r.ds));
+        l.run = r.run;
+        drop_later(std::mem::take(l.waves.get_mut()));
+        Ok(())
+    }
+
     fn provenance(&self) -> R<Provenance> {
         let l = self.l()?;
         let s = l.project.source();
@@ -957,6 +1073,7 @@ impl Api {
             Some(l) => l,
         };
         let p = &l.project;
+        let change = |c| self.target(c).and_then(|t| p.recipe.history.iter().find(|h| h.version == t.change)).map(|h| h.summary.clone());
         let steps: Vec<Value> = p
             .recipe
             .steps
@@ -975,20 +1092,6 @@ impl Api {
                 })
             })
             .collect();
-        let vars: Vec<Value> = l
-            .ds
-            .columns
-            .iter()
-            .map(|c| {
-                let v = &c.var;
-                json!({
-                    "id": v.id, "name": v.name, "originalName": v.original_name, "label": v.label,
-                    "type": v.var_type, "level": v.level, "role": v.role, "origin": v.origin,
-                    "valueLabels": v.value_labels, "missing": v.missing, "missingText": describe_missing(&v.missing),
-                    "scale": v.scale, "notes": v.notes, "explanation": export::explain(v),
-                })
-            })
-            .collect();
         Ok(json!({
             "open": true,
             "name": p.file.name,
@@ -998,8 +1101,8 @@ impl Api {
             "sources": p.file.sources,
             "rows": l.ds.n_rows(),
             "sourceRows": l.raw.n_rows,
-            "recipe": { "version": p.recipe.version, "created": p.recipe.created, "steps": steps, "history": p.recipe.history, "nextStep": p.recipe.next_step_id(), "import": p.recipe.import },
-            "variables": vars,
+            "recipe": { "version": p.recipe.version, "created": p.recipe.created, "steps": steps, "history": p.recipe.history, "nextStep": p.recipe.next_step_id(), "import": p.recipe.import, "undo": change(recipe::Change::Undo), "redo": change(recipe::Change::Redo) },
+            "variables": variables_json(&l.ds),
             "run": l.run,
             "replay": self.replay.is_some(),
         }))
@@ -1339,6 +1442,24 @@ impl Api {
         self.open(&folder)?;
         self.state()
     }
+}
+
+/// The commands that make a new version of the open project's recipe.
+const CHANGES_RECIPE: &[&str] = &["step.apply", "step.edit", "step.move", "step.remove", "step.note", "recipe.undo", "recipe.redo", "recipe.adopt", "template.apply", "scale.apply"];
+
+fn variables_json(ds: &Dataset) -> Vec<Value> {
+    ds.columns
+        .iter()
+        .map(|c| {
+            let v = &c.var;
+            json!({
+                "id": v.id, "name": v.name, "originalName": v.original_name, "label": v.label,
+                "type": v.var_type, "level": v.level, "role": v.role, "origin": v.origin,
+                "valueLabels": v.value_labels, "missing": v.missing, "missingText": describe_missing(&v.missing),
+                "scale": v.scale, "notes": v.notes, "explanation": export::explain(v),
+            })
+        })
+        .collect()
 }
 
 /// Reads every file to merge that the project holds, by its ID.

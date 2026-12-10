@@ -32,7 +32,7 @@ This guide follows the program as it is today. What is not there yet is listed a
 - **Starting the program.** There is no installer yet. Double-click `RUN PRISM CODEBOOK.bat` in the program's folder. It needs Rust and Node.js, and the first start takes a few minutes.
 - **A project is a folder.** It holds a copy of your data file, the recipe with all its earlier versions, and your exports. To move or back up a project, copy the whole folder.
 - **The original is never changed.** The program copies your file into the project and makes the copy read-only. Each time the project opens, it checks that this copy is still the same.
-- **There is no Save button.** A step is saved when you apply it.
+- **There is no Save button.** A step is saved when you apply it. **Undo** at the top takes back the last change, even after you close the project and open it again.
 - **Everything stays on your computer.** The program sends nothing anywhere.
 
 A few words used throughout:
@@ -128,9 +128,11 @@ You cannot type into the cells. Every change is a step, so that it can be explai
 2. Tick the variables and fill in the settings.
 3. If you like, write why in **Note for the recipe**. The note appears in the cleaning report.
 4. Choose **Preview**. It shows how many rows and values change, examples of before and after, and any warnings. The data have not changed.
-5. Choose **Apply step**. The step is added to the end of the recipe.
+5. Choose **Apply step**. The step is added to the end of the recipe. You can [move it or change it](#the-recipe-tab) later.
 
 If you change a setting after the preview, preview again before applying.
+
+In lists such as value labels, a semicolon separates one entry from the next. To use a semicolon inside a label, write `\;`.
 
 ## Every step and what it does
 
@@ -239,10 +241,17 @@ Arithmetic or a comparison with a missing value gives a missing result. This is 
 
 This tab lists every step in order, with its settings, its result, your note and the date. Below the steps is the history of versions.
 
-- **Add note** or **Edit note** explains a step.
-- **Remove step** takes a step out and runs the rest again. If a later step needs it, the program refuses and says why: remove the later step first. The history keeps a record.
+Steps run from top to bottom, so the order matters. For example, reversing must come before a score that uses the reversed items. A step keeps its number (s1, s2 and so on) wherever you move it, and a number is never used twice.
 
-There is no button to edit a step's settings or to undo. To change a step, remove it and add it again. The new one goes to the end of the recipe, so check that the order still makes sense. For example, reversing must come before a score that uses the reversed items.
+**Changing a step.** Choose **Change step**. The settings open where the step stands, with the variables as they were at that point. Make your change and choose **Preview**. It shows what the step now does and, under **The final data**, what changes once all the later steps have run again. Then choose **Save the change**. If a later step could not run any more, the program says which one, and nothing changes. You cannot turn a step into another kind of step. Remove it and add the other kind.
+
+**Moving a step.** Choose **Move up** or **Move down**, or **Move to…** to pick a place. If the new order cannot work, such as leaving out flagged rows before the flag exists, the program says why. If the move would change the data, it shows how first, and you choose **Move it anyway** or **Leave it where it is**.
+
+**Removing a step.** **Remove step** takes it out and runs the rest again. If a later step needs it, the program refuses and says which: remove the later step first.
+
+**Notes.** **Add note** or **Edit note** explains a step.
+
+**Undo and redo.** These buttons are at the top of every tab. They work on any change to the recipe: adding, changing, moving or removing a step, notes, templates and scales. The history keeps both the change and the undo, so the record stays complete. Undo does not touch files you exported, and it does not take back the decisions you made when you accepted a new wave.
 
 ## Describing many variables at once
 
@@ -370,6 +379,8 @@ Masking lowers the risk that someone is recognised. It does not remove it, and t
 |---|---|
 | Between tabs | Left and Right arrows, with a tab in focus |
 | In the data | Arrows, Page Up, Page Down, Home, End, Ctrl+Home, Ctrl+End |
+| Undo | Ctrl+Z. While you type in a box, it undoes your typing instead |
+| Redo | Ctrl+Y or Ctrl+Shift+Z |
 | Everywhere else | Tab to move, Space or Enter to choose |
 
 **Dark mode** is a switch at the top. The program remembers it.
@@ -383,14 +394,14 @@ Masking lowers the risk that someone is recognised. It does not remove it, and t
 | A score is blank for many rows | They answered fewer items than **Fewest answered items** |
 | A mean is far too high | A code such as 99 is probably not declared missing |
 | A rule flags no one | It may compare with a declared missing code. Use `value(x)` |
-| A step cannot be removed | A later step uses what it makes. Remove the later one first |
+| A step cannot be removed, changed or moved | A later step needs it as it is. The message names that step |
+| "A replay of this recipe is in progress" | Accept or cancel the replay on the Replay tab, then change the recipe |
 | The project will not open because its source changed | The copy in the `source` folder was altered. Restore it from a backup |
 
 ## What is not there yet
 
 - An installer. A version of this guide with pictures of each screen will follow it.
 - A tested Mac version.
-- Editing a step in place, changing the order of steps, or undo.
 - Formulas and formatting from Excel workbooks are not kept. Only the values are read.
 - Stata files from Stata 7 and earlier are not read.
 - Names of people inside open-text answers are found only in some sentences. Read open text yourself before you share it.

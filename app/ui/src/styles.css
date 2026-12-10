@@ -490,6 +490,12 @@ ul.explain li {
   max-height: 46vh;
   overflow: auto;
 }
+.stepbuilder.editing {
+  max-height: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin: 0.5rem 0;
+}
 .sb-body {
   display: flex;
   gap: 1rem;

@@ -6,8 +6,10 @@ import type { ChangeEvent, ReactNode } from 'react';
 import { call, errorText, pickFile } from './bridge';
 import { Inline } from './Inline';
 import { Icon } from './Icon';
-import type { Preview, State, StepKind, Variable } from './types';
-import { parsePairs, toScalar } from './util';
+import { EffectList } from './EffectList';
+import { BLANK, RANGE, fill, same } from './stepform';
+import type { OpenStep, Preview, State, StepKind, Variable } from './types';
+import { parsePairs, splitText, toScalar, unescapeText } from './util';
 
 export const KINDS: { type: string; label: string }[] = [
   { type: 'setMissing', label: 'Set missing values' },
@@ -107,42 +109,58 @@ function Field(props: { label: string; children: ReactNode; hint?: string }) {
 }
 
 /** Reads "1,2 -> 1; 3 -> 2; 4-5 -> 3; sysmis -> 0" into recode rules. */
-function parseRules(text: string): { from: unknown; to: unknown }[] {
-  return text
-    .split(/[;\n]/)
-    .map((p) => p.trim())
+function parseRules(text: string, forText: boolean): { from: unknown; to: unknown }[] {
+  return splitText(text, ';', '\n')
     .filter(Boolean)
     .map((p) => {
-      const [l, r] = p.split(/->|→/).map((s) => (s ?? '').trim());
+      const [l, r] = splitText(p, '->', '→');
       if (r === undefined) throw new Error(`"${p}" needs an arrow, as in 1,2 -> 1`);
       let from: unknown;
-      const range = l.match(/^(-?[\d.]+)\s*(?:to|-)\s*(-?[\d.]+)$/);
-      if (/^sysmis|^system missing|^blank/i.test(l)) from = { match: 'systemMissing' };
+      const range = l.match(RANGE);
+      if (BLANK.test(l)) from = { match: 'systemMissing' };
       else if (range) from = { match: 'range', lo: Number(range[1]), hi: Number(range[2]) };
-      else from = { match: 'values', values: l.split(',').map((s) => toScalar(s)) };
-      const to = /^sysmis|^system missing|^blank/i.test(r) ? { to: 'systemMissing' } : { to: 'value', value: toScalar(r) };
+      else from = { match: 'values', values: splitText(l, ',').map((s) => toScalar(s, forText)) };
+      const to = BLANK.test(r) ? { to: 'systemMissing' } : { to: 'value', value: toScalar(r, forText) };
       return { from, to };
     });
 }
 
-export function StepBuilder(props: { state: State; selected: string[]; onApplied: (s: State, summary: string) => void }) {
-  const { state } = props;
-  const [type, setType] = useState('setMissing');
-  const [vars, setVars] = useState<string[]>(props.selected);
-  const [f, setF] = useState<Record<string, string>>({});
-  const [note, setNote] = useState('');
+/** Adds a step, or with `editing` changes one where it stands. `state` then holds the variables and rows as they are just
+ * before that step. */
+export function StepBuilder(props: { state: State; selected: string[]; onApplied: (s: State, summary: string) => void; editing?: OpenStep; onCancel?: () => void }) {
+  const { state, editing } = props;
+  const [start] = useState(() => (editing ? fill(editing.step, state.variables) : null));
+  const [type, setType] = useState(editing?.step.type ?? 'setMissing');
+  const [vars, setVars] = useState<string[]>(start?.vars ?? props.selected);
+  const [f, setF] = useState<Record<string, string>>(start?.f ?? {});
+  const [note, setNote] = useState(editing?.note ?? '');
+  // The form cannot show everything another project's recipe may hold. Such a step is not edited here, rather than
+  // saved with a part changed unseen.
+  const [unfit, setUnfit] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Second and third variable lists, for unstacking (identifiers and carried variables).
-  const [ids, setIds] = useState<string[]>([]);
-  const [carry, setCarry] = useState<string[]>([]);
+  const [ids, setIds] = useState<string[]>(start?.ids ?? []);
+  const [carry, setCarry] = useState<string[]>(start?.carry ?? []);
   const [mfiles, setMfiles] = useState<MergeFileInfo[]>([]);
-  const [mcols, setMcols] = useState<string[]>([]);
+  const [mcols, setMcols] = useState<string[]>(start?.mcols ?? []);
   const numeric = state.variables.filter((v) => v.type === 'numeric');
   const flags = numeric.filter((v) => v.valueLabels.some((l) => l.label === 'Flagged'));
 
-  useEffect(() => setVars(props.selected), [props.selected]);
+  useEffect(() => {
+    if (!editing) setVars(props.selected);
+  }, [props.selected, editing]);
+  useEffect(() => {
+    if (!editing || (type === 'merge' && mfiles.length === 0)) return;
+    try {
+      setUnfit(!same(build(), editing.step));
+    } catch {
+      setUnfit(true);
+    }
+    // Checked once, on the settings as they were saved.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mfiles.length > 0]);
   useEffect(() => {
     setPreview(null);
     setError(null);
@@ -183,6 +201,8 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
     return nums.length ? { min: String(Math.min(...nums)), max: String(Math.max(...nums)) } : { min: '', max: '' };
   }, [v1, state.variables]);
 
+  const forText = state.variables.find((x) => x.id === v1)?.type === 'text';
+
   function build(): StepKind {
     const need = (k: string, what: string) => {
       const x = (f[k] ?? '').trim();
@@ -195,7 +215,7 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
     };
     switch (type) {
       case 'setMissing': {
-        const codes = parsePairs(f.codes ?? '').map((p) => ({ value: p.value, meaning: p.label || undefined }));
+        const codes = parsePairs(f.codes ?? '', forText).map((p) => ({ value: p.value, meaning: p.label || undefined }));
         const range = f.rangeLo && f.rangeHi ? [Number(f.rangeLo), Number(f.rangeHi)] : undefined;
         return { type, vars: needVars(), codes, range, blank: f.blank === 'valid' ? 'valid' : 'systemMissing' };
       }
@@ -213,8 +233,8 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
         return { type, name: need('name', 'a name for the score'), label: f.label ?? '', items: needVars(), method: f.method === 'sum' ? 'sum' : 'mean', minAnswered: Number(f.minAnswered ?? vars.length) };
       case 'recode': {
         const into = f.into === 'new' ? { name: need('newName', 'a name for the new variable'), label: f.newLabel ?? '' } : undefined;
-        const labels = f.labels?.trim() ? parsePairs(f.labels) : undefined;
-        return { type, var: needVars()[0], rules: parseRules(need('rules', 'the recode rules')), otherwise: f.otherwise === 'systemMissing' ? 'systemMissing' : 'copy', into, labels };
+        const labels = f.labels?.trim() ? parsePairs(f.labels, forText) : undefined;
+        return { type, var: needVars()[0], rules: parseRules(need('rules', 'the recode rules'), forText), otherwise: f.otherwise === 'systemMissing' ? 'systemMissing' : 'copy', into, labels };
       }
       case 'compute':
         return { type, name: need('name', 'a name'), label: f.label ?? '', formula: need('formula', 'a formula') };
@@ -237,13 +257,13 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
           name: need('name', 'a name for the flag'),
           label: f.label ?? '',
           var: needVars()[0],
-          correct: need('correct', 'the correct answer').split(/[;,]/).map((x) => toScalar(x)).filter((x) => x !== ''),
+          correct: splitText(need('correct', 'the correct answer'), ';', ',').map((x) => toScalar(x, forText)).filter((x) => x !== ''),
           missingFails: f.missingFails === 'yes',
         };
       case 'excludeFlagged':
         return { type, flag: need('flag', 'the flag variable') };
       case 'splitMultiple':
-        return { type, var: needVars()[0], separator: f.separator || ';', prefix: need('prefix', 'a name prefix'), options: need('options', 'the options').split(/[;\n]/).map((s) => s.trim()).filter(Boolean) };
+        return { type, var: needVars()[0], separator: f.separator || ';', prefix: need('prefix', 'a name prefix'), options: splitText(need('options', 'the options'), ';', '\n').map(unescapeText).filter(Boolean) };
       case 'stack': {
         const groups = [{ name: need('name', 'a name for the stacked variable'), label: f.label ?? '', vars: needVars() }];
         for (const line of (f.groups ?? '').split('\n').map((l) => l.trim()).filter(Boolean)) {
@@ -251,7 +271,7 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
           if (!name || !list) throw new Error(`"${line}" needs a name, an equals sign and the variables, as in pay = pay_1, pay_2`);
           groups.push({
             name,
-            label: '',
+            label: (editing?.step.groups as { name: string; label?: string }[] | undefined)?.find((g) => g.name === name)?.label ?? '',
             vars: list.split(',').map((n) => {
               const v = byName(n);
               if (!v) throw new Error(`There is no variable named ${n.trim()}.`);
@@ -259,14 +279,14 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
             }),
           });
         }
-        const values = (f.indexValues ?? vars.map((_, i) => i + 1).join('; ')).split(/[;,]/).map((x) => toScalar(x)).filter((x) => x !== '');
+        const values = splitText(f.indexValues ?? vars.map((_, i) => i + 1).join('; '), ';', ',').map((x) => toScalar(x, true)).filter((x) => x !== '');
         return { type, groups, indexName: need('indexName', 'a name for the index variable'), indexLabel: f.indexLabel ?? '', indexValues: values };
       }
       case 'unstack': {
         if (ids.length === 0) throw new Error('Choose the variables that identify a respondent.');
         const shown = (f.levels ?? indexLevels).trim();
         if (!shown) throw new Error('Enter the index values to make columns for.');
-        const levels = shown.split(/[;,]/).map((x) => toScalar(x)).filter((x) => x !== '');
+        const levels = splitText(shown, ';', ',').map((x) => toScalar(x, indexVar?.type === 'text')).filter((x) => x !== '');
         return { type, ids, index: need('index', 'the index variable'), levels, values: needVars(), carry };
       }
       case 'merge': {
@@ -274,7 +294,11 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
         const keys = [{ var: need('kvar', 'the key variable in this data'), column: need('kcol', 'the key column in the file') }];
         if (f.kvar2 && f.kcol2) keys.push({ var: f.kvar2, column: f.kcol2 });
         if (mcols.length === 0) throw new Error('Choose at least one column to bring in.');
+        const was = editing?.step.file === mfile.id ? (editing.step.columns as { column: string }[]) : [];
         const columns = mcols.map((c) => {
+          // A column already brought in keeps its name and type.
+          const kept = was.find((x) => x.column === c);
+          if (kept) return kept;
           const info = mfile.columns.find((x) => x.name === c);
           const dateFormat = info?.dateHint ?? undefined;
           return { column: c, name: c, varType: dateFormat ? 'date' : info?.type === 'numeric' ? 'numeric' : 'text', dateFormat };
@@ -282,7 +306,7 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
         return { type, file: mfile.id, fileName: mfile.file, keys, columns, flagName: f.flagName || 'no_match', allowRepeats: f.allowRepeats === 'yes' };
       }
       case 'setValueLabels':
-        return { type, vars: needVars(), labels: parsePairs(f.labels ?? '') };
+        return { type, vars: needVars(), labels: parsePairs(f.labels ?? '', forText) };
       case 'setScale':
         return { type, vars: needVars(), scale: need('scale', 'the scale name'), min: f.min ? Number(f.min) : undefined, max: f.max ? Number(f.max) : undefined };
       case 'rename':
@@ -304,7 +328,7 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
     try {
       const step = build();
       setBusy(true);
-      setPreview(await call<Preview>('step.preview', { step }));
+      setPreview(await call<Preview>('step.preview', editing ? { id: editing.id, step, note } : { step }));
     } catch (e) {
       setError(e instanceof Error ? e.message : errorText(e));
     } finally {
@@ -317,6 +341,11 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
     try {
       const step = build();
       setBusy(true);
+      if (editing) {
+        const e = await call<{ state: State }>('step.edit', { id: editing.id, step, note });
+        props.onApplied(e.state, `Changed step ${editing.id}.`);
+        return;
+      }
       const r = await call<{ state: State; outcome: { summary: string } }>('step.apply', { step, note });
       setPreview(null);
       setNote('');
@@ -337,12 +366,12 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
   const indexLevels = indexVar ? indexVar.valueLabels.filter((l) => !indexVar.missing.codes.some((c) => String(c.value) === String(l.value))).map((l) => String(l.value)).join('; ') : '';
 
   return (
-    <section className="stepbuilder" aria-labelledby="sb-title">
+    <section className={`stepbuilder${editing ? ' editing' : ''}`} aria-labelledby="sb-title">
       <div className="row gap wrap">
         <h2 id="sb-title" className="h-inline">
-          Add a step
+          {editing ? `Change step ${editing.id}` : 'Add a step'}
         </h2>
-        <label className="row gap">
+        {!editing && <label className="row gap">
           <span className="sr-only">Step</span>
           <select value={type} onChange={(e) => setType(e.target.value)}>
             {KINDS.map((k) => (
@@ -351,8 +380,8 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
               </option>
             ))}
           </select>
-        </label>
-        <span className="muted">Step {state.recipe.nextStep}. Previewing changes nothing.</span>
+        </label>}
+        <span className="muted">{editing ? 'Variables are shown as they are just before this step.' : `Step ${state.recipe.nextStep}.`} Previewing changes nothing.</span>
       </div>
       <div className="sb-body">
         {usesVars && <VarPicker label={pickerLabel} vars={pickerVars} selected={single ? vars.slice(0, 1) : vars} onChange={setVars} single={single} />}
@@ -736,15 +765,26 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
           <Field label="Note for the recipe (optional)">
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why this step was taken" />
           </Field>
+          {unfit && (
+            <p className="warn" role="alert">
+              <Icon name="status-warn" /> This form cannot show every setting of this step, so it cannot be changed here. To change it, remove it, add it again and move it to its place.
+            </p>
+          )}
+          {editing?.status.state === 'skipped' && <p className="warn">This step is skipped now. Saving it makes it run again.</p>}
           <div className="row gap">
-            <button type="button" onClick={doPreview} disabled={busy}>
+            <button type="button" onClick={doPreview} disabled={busy || unfit}>
               <Icon name="preview" />
               Preview
             </button>
-            <button type="button" className="primary" onClick={apply} disabled={busy || !preview?.ok}>
+            <button type="button" className="primary" onClick={apply} disabled={busy || unfit || !preview?.ok}>
               <Icon name="apply" />
-              Apply step {state.recipe.nextStep}
+              {editing ? 'Save the change' : `Apply step ${state.recipe.nextStep}`}
             </button>
+            {editing && (
+              <button type="button" className="link" onClick={props.onCancel}>
+                Cancel
+              </button>
+            )}
           </div>
           {error && (
             <p className="error" role="alert">
@@ -752,19 +792,19 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
             </p>
           )}
         </div>
-        {preview && <PreviewPanel p={preview} rows={state.rows} />}
+        {preview && <PreviewPanel p={preview} rows={state.rows} editing={!!editing} />}
       </div>
     </section>
   );
 }
 
-function PreviewPanel({ p, rows }: { p: Preview; rows: number }) {
+function PreviewPanel({ p, rows, editing }: { p: Preview; rows: number; editing: boolean }) {
   if (!p.ok)
     return (
       <div className="preview blocked" role="status">
         <h3 className="with-icon error">
           <Icon name="status-error" />
-          This step cannot be applied
+          {editing ? 'This change cannot be made' : 'This step cannot be applied'}
         </h3>
         <p className="error">{p.error}</p>
         <p className="muted small">Your data and recipe are unchanged.</p>
@@ -772,7 +812,13 @@ function PreviewPanel({ p, rows }: { p: Preview; rows: number }) {
     );
   return (
     <div className="preview" role="status" aria-live="polite">
-      <h3>Preview</h3>
+      {p.effect && (
+        <>
+          <h3>The final data</h3>
+          <EffectList e={p.effect} />
+        </>
+      )}
+      <h3>{editing ? 'This step on its own' : 'Preview'}</h3>
       <p><Inline text={p.outcome?.summary} /></p>
       <ul className="facts">
         {(p.rowsAfter === rows || p.rowsAffected > 0 || p.changedValues > 0) && (

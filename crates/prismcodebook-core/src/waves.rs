@@ -311,6 +311,11 @@ pub fn recipe_changes(old: &Recipe, current: &Recipe, ds: &Dataset) -> Vec<Strin
             out.push(format!("Step {} was removed: {}: {}.", o.id, o.kind.type_name(), describe_step(&o.kind, ds)));
         }
     }
+    let common = |a: &Recipe, b: &Recipe| -> Vec<String> { a.steps.iter().filter(|s| b.steps.iter().any(|o| o.id == s.id)).map(|s| s.id.clone()).collect() };
+    let order = common(current, old);
+    if order != common(old, current) {
+        out.push(format!("The steps run in another order: {}.", order.join(", ")));
+    }
     for c in &current.import.columns {
         if let Some(o) = old.import.columns.iter().find(|o| o.id == c.id) {
             for a in c.aliases.iter().filter(|a| !o.aliases.contains(a)) {

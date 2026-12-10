@@ -119,6 +119,10 @@ impl Project {
         Ok(b)
     }
 
+    pub fn has_version(&self, v: u32) -> bool {
+        v == self.recipe.version || self.folder.join("recipe-versions").join(format!("recipe-v{:04}.json", v)).exists()
+    }
+
     /// A stored recipe version.
     pub fn recipe_version(&self, v: u32) -> Result<Recipe, String> {
         if v == self.recipe.version {
