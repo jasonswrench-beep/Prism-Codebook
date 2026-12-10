@@ -101,7 +101,7 @@ Choices made in the build that the specification left open, with the reason. Any
     - The recipe cannot be changed while a replay of it is in progress, because accepting the replay would lose the change.
     - In typed lists a backslash before `;` makes it part of the text, as in dictionary templates.
 
-70. **Windows installer (Jason, 2026-12-10: build it).** `BUILD PRISM CODEBOOK INSTALLER.bat` builds it the way the sibling Prism tools do: only from a commit tagged `v<version>` with nothing uncommitted, checked again after the build, with the SHA-256, tag and commit written beside it. It installs for one Windows account, without an administrator. The first build is version 0.1.0 and unsigned; signing is the same script with `-Sign`, using the suite's signing scripts. There is no update check, because the program uses no network.
+70. **Windows installer (Jason, 2026-12-10: build it).** `BUILD PRISM CODEBOOK INSTALLER.bat` builds it the way the sibling Prism tools do: only from a commit tagged `v<version>` with nothing uncommitted, checked again after the build, with the SHA-256, tag and commit written beside it. It installs for one Windows account, without an administrator. Signing is the same script with `-Sign`, using the suite's signing scripts. Version 0.1.0 was built unsigned and tested, then built again from the same tag and signed (Jason, 2026-12-10: sign it once it passes the tests). It is not published. There is no update check, because the program uses no network.
 
 ## Questions for Jason
 

@@ -20,6 +20,9 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 
 - [ ] Look at the new app icon (direction 02, Graphite tile) in the Windows taskbar, the Start menu and the installer at 16, 24, 32 and 48 px, and check the new colours and icons on every screen in light and dark mode. The Data and Recipe tabs and the start screen were checked in a browser on 2026-12-08; after the change to the suite's colours (decision 64), the import screen and every tab were checked in a browser the same day (Export in light and dark mode), but not yet in the window. In the window (Jason, 2026-12-08 and 2026-12-09): it opens in light mode, the Dark mode switch works and is remembered, and Export selected writes the files to a folder chosen with the system dialog, which opens at the folder typed in the Folder field.
 
+- [x] Install, run and uninstall the Windows installer 0.1.0, unsigned and then signed (2026-12-10, on the build computer, by a script): a silent install into another folder, the Start menu shortcut and the entry in the app list, then in the installed window five steps on `wave1.csv`, a changed step, undo, every export, and the start of a replay on `wave2.csv`. Uninstalling removed the program and left the project folder. The file pickers and the installer's own pages were not used.
+- [ ] Run the signed installer by hand, page by page, on a Windows computer that has never had the program or its build tools.
+
 ## Needs a Mac
 
 - [ ] Double-click `mac/Test Prism Codebook.command` on a Mac: the engine's tests, the interface build, the window's build and the licence list.
