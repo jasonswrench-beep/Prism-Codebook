@@ -336,9 +336,9 @@ impl<'a> Parser<'a> {
         self.pos += 1;
         t
     }
+    /// `and`, `or` and `not` are never functions, so a bracket may follow them: `a and (b or c)`, `not (a)`.
     fn is_word(&self, w: &str) -> bool {
         matches!(self.peek(), Some(Tok::Ident(s)) if s.eq_ignore_ascii_case(w))
-            && !matches!(self.toks.get(self.pos + 1), Some(Tok::LParen))
     }
     fn is_op(&self, o: &str) -> bool {
         matches!(self.peek(), Some(Tok::Op(x)) if *x == o)
@@ -833,6 +833,22 @@ mod tests {
         let d = ds();
         let b = bind(src, &d).unwrap();
         eval(&compile(&b, &d).unwrap(), &d, row)
+    }
+
+    #[test]
+    fn a_bracket_may_follow_and_or_and_not() {
+        // Row 0 has q1 = 1 and `q 2` = 2.
+        assert_eq!(run("q1 = 1 and (`q 2` = 5 or `q 2` = 2)", 0), Val::Num(1.0));
+        assert_eq!(run("q1 = 1 and(`q 2` = 5 or `q 2` = 6)", 0), Val::Num(0.0));
+        assert_eq!(run("q1 = 2 or (`q 2` = 2)", 0), Val::Num(1.0));
+        assert_eq!(run("not (q1 = 1)", 0), Val::Num(0.0));
+        assert_eq!(run("NOT(q1 = 2) AND (`q 2` < 3)", 0), Val::Num(1.0));
+        // Brackets change the result: without them, `and` binds first.
+        assert_eq!(run("`q 2` = 2 or q1 = 1 and q1 = 2", 0), Val::Num(1.0));
+        assert_eq!(run("(`q 2` = 2 or q1 = 1) and (q1 = 2)", 0), Val::Num(0.0));
+        // A missing answer stays undecided inside `not`.
+        assert_eq!(run("not (q1 = 1)", 1), Val::Miss);
+        assert!(bind("nand(q1)", &ds()).is_err());
     }
 
     #[test]

@@ -400,6 +400,7 @@ fn r_export_repeats_every_step() {
     let (mut api, state) = build_wave1(dir.path());
     // A few more step kinds, so the script covers them.
     call(&mut api, "step.apply", json!({ "step": { "type": "compute", "name": "trust_x2", "formula": "round(trust * 2, 1) + if(missing(age), 0, 1)" } }));
+    call(&mut api, "step.apply", json!({ "step": { "type": "flag", "name": "bracketed", "rule": "not (age > 60) and (trust_1 == 5 or (trust_2 == 1 and sat_1 < 3))" } }));
     call(&mut api, "step.apply", json!({ "step": { "type": "recode", "var": var_id(&state, "gender"), "rules": [
         { "from": { "match": "values", "values": [9] }, "to": { "to": "systemMissing" } },
         { "from": { "match": "range", "lo": 1, "hi": 2 }, "to": { "to": "value", "value": 1 } } ],
@@ -1216,6 +1217,22 @@ write.csv(sc, "scores-from-r.csv", row.names = FALSE, na = "")
             assert!(same, "row {} of {}: {} in Prism Codebook, {} in R", r + 1, name, x, y);
         }
     }
+}
+
+#[test]
+fn declaring_missing_codes_counts_rows_and_values_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut api = Api::new();
+    let s = call(&mut api, "project.create", json!({ "folder": dir.path().join("study"), "name": "Counts", "path": fixture("wave1.csv") }));
+    let items = [&TRUST[..], &SAT[..]].concat();
+    let src = read_csv(Path::new(&fixture("wave1.csv")));
+    let cols: Vec<Vec<String>> = items.iter().map(|n| column(&src, n)).collect();
+    let values = cols.iter().flatten().filter(|x| *x == "99").count();
+    let rows = (0..cols[0].len()).filter(|r| cols.iter().any(|c| c[*r] == "99")).count();
+    assert!(rows < values, "some respondents gave 99 more than once");
+    let p = call(&mut api, "step.preview", json!({ "step": { "type": "setMissing", "vars": ids(&s, &items), "codes": [{ "value": 99, "meaning": "Prefer not to answer" }] } }));
+    assert_eq!(p["rowsAffected"], rows);
+    assert!(p["outcome"]["summary"].as_str().unwrap().contains(&format!("{} values now count as declared missing", values)), "{}", p);
 }
 
 #[test]

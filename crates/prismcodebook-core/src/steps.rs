@@ -596,6 +596,9 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
     let mut out = Outcome::default();
     match kind {
         StepKind::SetMissing { vars, codes, range, blank } => {
+            // One row can hold a declared code in several variables, so rows and values are counted apart.
+            let mut rows = vec![false; ds.n_rows()];
+            let mut declared = 0usize;
             for id in vars {
                 let i = col_idx(ds, id)?;
                 let var = ds.columns[i].var.clone();
@@ -618,23 +621,28 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
                             (BlankRule::Valid, None) if !col.sys_reasons.contains_key(&r) => {
                                 *cell = Some(String::new());
                                 out.values_changed += 1;
+                                rows[r] = true;
                             }
                             (BlankRule::SystemMissing, Some("")) => {
                                 *cell = None;
                                 out.values_changed += 1;
+                                rows[r] = true;
                             }
                             _ => {}
                         }
                     }
                 }
-                let n_decl = (0..col.data.len())
-                    .filter(|r| match col.data.get(*r) {
+                for (r, hit) in rows.iter_mut().enumerate() {
+                    let is_declared = match col.data.get(r) {
                         CellRef::Num(v) => decl.declares_num(v),
                         CellRef::Text(t) => decl.declares_text(t),
                         CellRef::Sys => false,
-                    })
-                    .count();
-                out.rows_affected += n_decl;
+                    };
+                    if is_declared {
+                        declared += 1;
+                        *hit = true;
+                    }
+                }
                 let text = if decl.codes.is_empty() && decl.range.is_none() {
                     "No values are declared missing.".to_string()
                 } else {
@@ -656,12 +664,13 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
                 col.var.missing = decl;
                 event(&mut col.var, step, format!("{}{}", text, blank_text));
             }
+            out.rows_affected = rows.iter().filter(|x| **x).count();
             out.summary = format!(
-                "Declared missing values for {}: {}. {} value{} now count as declared missing.",
+                "Declared missing values for {}: {}. {} now count{} as declared missing.",
                 list_names(ds, vars),
                 if codes.is_empty() && range.is_none() { "none".to_string() } else { describe_missing(&MissingDecl { codes: codes.clone(), range: *range, blank: *blank }) },
-                out.rows_affected,
-                if out.rows_affected == 1 { "" } else { "s" }
+                if declared == 1 { "1 value".to_string() } else { format!("{} values", declared) },
+                if declared == 1 { "s" } else { "" }
             );
         }
         StepKind::MarkSkipped { vars, reason, rule } => {
