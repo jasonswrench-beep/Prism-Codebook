@@ -458,11 +458,12 @@ pub fn quasi_reason(c: &Column) -> Option<String> {
 /// Words in a text variable's name or label that mark free-text answers.
 const OPEN_WORDS: &[&str] = &["comment", "comments", "feedback", "remark", "remarks", "note", "notes", "explain", "explanation", "describe", "description", "suggestion", "suggestions", "specify", "verbatim", "opentext", "freetext", "why"];
 
-/// Whether a text column holds dates written as ISO 8601 (`2026-10-01`, or with a time, `2026-10-01 08:30:00`),
-/// as a CSV file brings them in until the person makes the column a date. A column with declared codes is not.
+/// Whether a text column holds dates written as ISO 8601 (`2026-10-01`, with a time, `2026-10-01 08:30:00`, or
+/// shortened to the month, `2026-10`), as a CSV file brings them in until the person makes the column a date, and as
+/// a copy holds them after shortening. A column with declared codes is not.
 pub fn looks_like_dates(c: &Column) -> bool {
     static ISO: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let iso = ISO.get_or_init(|| regex::Regex::new(r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$").unwrap());
+    let iso = ISO.get_or_init(|| regex::Regex::new(r"^\d{4}-\d{2}(?:-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?)?$").unwrap());
     if c.var.var_type != VarType::Text || !c.var.missing.codes.is_empty() {
         return false;
     }
@@ -549,9 +550,13 @@ pub fn suggest(ds: &Dataset) -> Vec<Suggestion> {
             } else if let Some(kind) = kind {
                 match kind {
                     IdKind::DateOfBirth if dates => (Mask::DateTo { unit: DateUnit::Year }, "It looks like dates of birth; the copy keeps the year.".to_string()),
-                    IdKind::Postcode | IdKind::DateOfBirth | IdKind::ColumnName if quasi.is_some() => (Mask::Keep, format!("It may hold {}; review it in the disclosure check.", kind.word())),
+                    IdKind::Postcode => (Mask::Remove, "It may hold postcodes, and a full postcode points to a few households.".to_string()),
+                    IdKind::DateOfBirth | IdKind::ColumnName if quasi.is_some() => (Mask::Keep, format!("It may hold {}; review it in the disclosure check.", kind.word())),
                     _ => (Mask::Remove, format!("It may hold {}.", kind.word())),
                 }
+            } else if dates {
+                // Exact dates of events, with other details, can single a person out (Jason, 2026-12-09: year and month).
+                (Mask::DateTo { unit: DateUnit::Month }, "It holds dates; the copy keeps the year and month.".to_string())
             } else {
                 (Mask::Keep, String::new())
             };
@@ -934,6 +939,12 @@ mod tests {
         assert_eq!(get("age").mask, Mask::Keep);
         assert!(get("age").quasi && get("gender").quasi && get("joined").quasi);
         assert!(!get("comment").quasi);
+        // Dates of events keep their year and month.
+        assert_eq!(get("joined").mask, Mask::DateTo { unit: DateUnit::Month });
+        let mut d = ds();
+        d.columns.push(col("v7", "postcode", VarType::Text, ColumnData::Text(vec![Some("ZZ1 1BH".into()); 6])));
+        let p = suggest(&d).into_iter().find(|x| x.name == "postcode").unwrap();
+        assert_eq!((p.mask, p.quasi), (Mask::Remove, true));
     }
 
     #[test]
@@ -961,7 +972,7 @@ mod tests {
         // Dates a CSV file brings in as text are still dates: a date of birth keeps its year, a date-time is a quasi-identifier.
         assert_eq!(get("dob").mask, Mask::DateTo { unit: DateUnit::Year });
         assert!(get("dob").reason.contains("dates of birth"));
-        assert_eq!((get("StartDate").mask, get("StartDate").quasi), (Mask::Keep, true));
+        assert_eq!((get("StartDate").mask, get("StartDate").quasi), (Mask::DateTo { unit: DateUnit::Month }, true));
         assert_eq!(get("nhs_number").mask, Mask::Remove);
         assert!(get("nhs_number").reason.contains("identification numbers"), "{}", get("nhs_number").reason);
         assert!(get("mobile").reason.contains("phone numbers"));
@@ -975,6 +986,9 @@ mod tests {
         // Cutting text dates to their year works as it does for dates.
         let (out, _, _) = apply(&d, &ShareSpec { masks: vec![VarMask { var: "v1".into(), mask: Mask::DateTo { unit: DateUnit::Year } }], shuffle_rows: false }, b"k").unwrap();
         assert_eq!(shown(&out.by_name("dob").unwrap()), shown_vals(&[1987.0, 1990.0, f64::NAN, 1955.0]));
+        // Shortened to the month, they are still dates for the disclosure review of the copy.
+        let (out, _, _) = apply(&d, &ShareSpec { masks: vec![VarMask { var: "v2".into(), mask: Mask::DateTo { unit: DateUnit::Month } }], shuffle_rows: false }, b"k").unwrap();
+        assert_eq!(quasi_reason(out.by_name("StartDate").unwrap()).as_deref(), Some("it holds dates"));
     }
 
     #[test]
