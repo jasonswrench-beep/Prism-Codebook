@@ -29,7 +29,7 @@ This guide follows the program as it is today. What is not there yet is listed a
 
 ## Before you start
 
-- **Starting the program.** There is no installer yet. Double-click `RUN PRISM CODEBOOK.bat` in the program's folder. It needs Rust and Node.js, and the first start takes a few minutes.
+- **Starting the program.** If you have the Windows installer, run it, then open Prism Codebook from the Start menu. It installs for your Windows account only and needs no administrator. Without the installer, double-click `RUN PRISM CODEBOOK.bat` in the source folder. That needs Rust and Node.js, and the first start takes a few minutes.
 - **A project is a folder.** It holds a copy of your data file, the recipe with all its earlier versions, and your exports. To move or back up a project, copy the whole folder.
 - **The original is never changed.** The program copies your file into the project and makes the copy read-only. Each time the project opens, it checks that this copy is still the same.
 - **There is no Save button.** A step is saved when you apply it. **Undo** at the top takes back the last change, even after you close the project and open it again.
@@ -400,7 +400,8 @@ Masking lowers the risk that someone is recognised. It does not remove it, and t
 
 ## What is not there yet
 
-- An installer. A version of this guide with pictures of each screen will follow it.
+- A published download. The Windows installer can be built but is not released yet.
+- A version of this guide with pictures of each screen.
 - A tested Mac version.
 - Formulas and formatting from Excel workbooks are not kept. Only the values are read.
 - Stata files from Stata 7 and earlier are not read.
