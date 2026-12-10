@@ -767,7 +767,7 @@ impl Api {
         let (copy, record, links) = share::apply(ds, &spec, &key).map_err(|e| ApiError::new("share", e))?;
         let quasi: Vec<String> = match a.get("quasi").and_then(|q| q.as_array()) {
             Some(q) => q.iter().filter_map(|x| x.as_str().map(String::from)).filter(|id| copy.col(id).is_some()).collect(),
-            None => copy.columns.iter().filter(|c| share::quasi_reason(&c.var).is_some()).map(|c| c.var.id.clone()).collect(),
+            None => copy.columns.iter().filter(|c| share::quasi_reason(c).is_some()).map(|c| c.var.id.clone()).collect(),
         };
         Ok((copy, record, links, quasi, k))
     }

@@ -24,6 +24,7 @@ interface Suggestion extends Mask {
   name: string;
   reason: string;
   quasi: boolean;
+  dates: boolean;
 }
 
 interface Disclosure {
@@ -83,6 +84,8 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
   const [masks, setMasks] = useState<Record<string, Mask> | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [quasi, setQuasi] = useState<string[]>([]);
+  // Text that holds ISO dates can be shortened like a date.
+  const [dated, setDated] = useState<string[]>([]);
   const [k, setK] = useState(5);
   const [shuffle, setShuffle] = useState(false);
   const [name, setName] = useState('shareable');
@@ -119,6 +122,7 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
         setMasks(m);
         setReasons(why);
         setQuasi(r.suggestions.filter((s) => s.quasi).map((s) => s.var));
+        setDated(r.suggestions.filter((s) => s.dates).map((s) => s.var));
         setK(r.k);
       })
       .catch((e) => setError(errorText(e)));
@@ -203,7 +207,7 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
                 </th>
                 <td>
                   <select aria-label={`What happens to ${v.name}`} value={m.action} onChange={(e) => set(v.id, { action: e.target.value as Action })}>
-                    {ACTIONS.filter((a) => a.types.includes(v.type)).map((a) => (
+                    {ACTIONS.filter((a) => a.types.includes(dated.includes(v.id) ? 'date' : v.type) || (a.id !== 'dateTo' && a.types.includes(v.type))).map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.label}
                       </option>

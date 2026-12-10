@@ -195,7 +195,7 @@ export interface FileProfile {
 export interface IdFinding {
   var: string;
   name: string;
-  kind: 'email' | 'phone' | 'ipAddress' | 'webAddress' | 'streetAddress' | 'postcode' | 'coordinates' | 'personName' | 'dateOfBirth' | 'columnName';
+  kind: 'email' | 'phone' | 'ipAddress' | 'webAddress' | 'streetAddress' | 'postcode' | 'coordinates' | 'personName' | 'dateOfBirth' | 'idNumber' | 'columnName';
   rows: number;
   examples: { row: number; text: string }[];
   reason: string;

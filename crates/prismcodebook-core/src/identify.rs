@@ -19,6 +19,8 @@ pub enum IdKind {
     Coordinates,
     PersonName,
     DateOfBirth,
+    /// Health, social security, national insurance, passport and similar numbers, found by the column's name.
+    IdNumber,
     /// The column's name suggests personal information, whatever its values.
     ColumnName,
 }
@@ -35,6 +37,7 @@ impl IdKind {
             IdKind::Coordinates => "map coordinates",
             IdKind::PersonName => "names of people",
             IdKind::DateOfBirth => "dates of birth",
+            IdKind::IdNumber => "identification numbers, such as health or social security numbers",
             IdKind::ColumnName => "a name that suggests personal information",
         }
     }
@@ -101,10 +104,13 @@ const NOT_NAMES: &[&str] = &[
 ];
 
 /// Column names that suggest personal information, with the kind they suggest.
-fn name_hint(name: &str) -> Option<(IdKind, &'static str)> {
+pub fn name_hint(name: &str) -> Option<(IdKind, &'static str)> {
     let n: String = name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
     let has = |w: &str| n.contains(w);
-    if has("email") || has("mail") && has("address") {
+    let id_number = ["nhsnumber", "nhsno", "socialsecurity", "nationalinsurance", "passport", "medicalrecord", "hospitalnumber", "healthcard", "medicare", "medicaid", "taxid", "driverslicen", "driverlicen", "drivinglicen"];
+    if id_number.iter().any(|w| has(w)) || ["nhs", "ssn", "nino", "mrn", "sin"].contains(&n.as_str()) || n.starts_with("ssn") || n.ends_with("ssn") {
+        Some((IdKind::IdNumber, "identification numbers"))
+    } else if has("email") || has("mail") && has("address") {
         Some((IdKind::Email, "email"))
     } else if has("phone") || has("mobile") || has("cell") && has("number") || n == "tel" || has("telephone") {
         Some((IdKind::Phone, "phone"))
@@ -202,6 +208,10 @@ pub fn find(ds: &Dataset) -> Vec<Finding> {
         let valid = (0..ds.n_rows()).filter(|&r| col.kind(r) == CellKind::Valid).count();
         if v.var_type == VarType::Numeric {
             found.retain(|f| f.kind != IdKind::Phone || f.rows * 2 > valid);
+        }
+        // An identification number written in groups of digits is not a phone number.
+        if matches!(hint, Some((IdKind::IdNumber, _))) {
+            found.retain(|f| f.kind != IdKind::Phone);
         }
         if let Some((kind, what)) = hint {
             if !found.iter().any(|f| f.kind == kind) && valid > 0 {

@@ -287,7 +287,7 @@ fn mask_column(c: &Column, mask: &Mask, key: &[u8]) -> Result<(Option<Column>, M
             text = format!("Values were rounded to the nearest multiple of {}.", fmt_num(*to));
         }
         Mask::DateTo { unit } => {
-            if c.var.var_type != VarType::Date {
+            if c.var.var_type != VarType::Date && !looks_like_dates(c) {
                 return Err(format!("`{}` is not a date", c.var.name));
             }
             let get = |r: usize| -> Option<String> {
@@ -429,7 +429,7 @@ fn reorder(ds: &Dataset, idx: &[usize]) -> Dataset {
 const QUASI_WORDS: &[&str] = &[
     "age", "gender", "sex", "race", "ethnic", "birth", "dob", "zip", "postcode", "postal", "occupation", "job", "profession", "income", "salary", "wage", "education", "degree",
     "marital", "married", "country", "region", "state", "province", "city", "county", "town", "district", "department", "dept", "unit", "team", "site", "school", "employer",
-    "tenure", "language", "religion", "nationality", "citizenship", "disability", "veteran", "height", "weight", "children", "household",
+    "tenure", "ward", "language", "religion", "nationality", "citizenship", "disability", "veteran", "height", "weight", "children", "household",
 ];
 
 fn words(s: &str) -> Vec<String> {
@@ -437,11 +437,12 @@ fn words(s: &str) -> Vec<String> {
 }
 
 /// Why a variable looks like a quasi-identifier, if it does.
-pub fn quasi_reason(v: &Variable) -> Option<String> {
+pub fn quasi_reason(c: &Column) -> Option<String> {
+    let v = &c.var;
     if v.role == Role::Identifier {
         return None;
     }
-    if v.var_type == VarType::Date {
+    if v.var_type == VarType::Date || looks_like_dates(c) {
         return Some("it holds dates".into());
     }
     let ws: Vec<String> = words(&v.name).into_iter().chain(words(&v.label)).collect();
@@ -457,6 +458,30 @@ pub fn quasi_reason(v: &Variable) -> Option<String> {
 /// Words in a text variable's name or label that mark free-text answers.
 const OPEN_WORDS: &[&str] = &["comment", "comments", "feedback", "remark", "remarks", "note", "notes", "explain", "explanation", "describe", "description", "suggestion", "suggestions", "specify", "verbatim", "opentext", "freetext", "why"];
 
+/// Whether a text column holds dates written as ISO 8601 (`2026-10-01`, or with a time, `2026-10-01 08:30:00`),
+/// as a CSV file brings them in until the person makes the column a date. A column with declared codes is not.
+pub fn looks_like_dates(c: &Column) -> bool {
+    static ISO: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let iso = ISO.get_or_init(|| regex::Regex::new(r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$").unwrap());
+    if c.var.var_type != VarType::Text || !c.var.missing.codes.is_empty() {
+        return false;
+    }
+    let mut any = false;
+    for r in 0..c.data.len() {
+        if let CellRef::Text(t) = c.data.get(r) {
+            let t = t.trim();
+            if t.is_empty() {
+                continue;
+            }
+            if !iso.is_match(t) {
+                return false;
+            }
+            any = true;
+        }
+    }
+    any
+}
+
 /// Whether a text variable holds free text answers rather than codes.
 fn is_open_text(c: &Column) -> bool {
     if c.var.var_type != VarType::Text || c.var.role == Role::Identifier {
@@ -468,7 +493,12 @@ fn is_open_text(c: &Column) -> bool {
             _ => None,
         })
         .collect();
-    if vals.is_empty() {
+    if vals.is_empty() || looks_like_dates(c) || identify::name_hint(&c.var.name).is_some() {
+        return false;
+    }
+    // Phone and identification numbers written with spaces are not answers in words.
+    let numberish = |t: &&str| t.chars().all(|ch| ch.is_ascii_digit() || " +-().".contains(ch));
+    if vals.iter().filter(|t| numberish(t)).count() * 2 > vals.len() {
         return false;
     }
     // A name such as "comment" or "please specify" says so whatever the answers look like.
@@ -491,6 +521,8 @@ pub struct Suggestion {
     pub reason: String,
     /// The variable looks like a quasi-identifier, so it belongs in the disclosure check.
     pub quasi: bool,
+    /// The variable holds dates, as a date or as ISO text, so it can be shortened to its year or month.
+    pub dates: bool,
 }
 
 /// A starting point for the person to review: identifiers are replaced by codes, contact details, addresses, names
@@ -501,22 +533,29 @@ pub fn suggest(ds: &Dataset) -> Vec<Suggestion> {
         .iter()
         .map(|c| {
             let v = &c.var;
-            let f = findings.iter().find(|f| f.var == v.id && f.kind != IdKind::ColumnName).or_else(|| findings.iter().find(|f| f.var == v.id));
-            let quasi = quasi_reason(v);
+            let mine: Vec<&identify::Finding> = findings.iter().filter(|f| f.var == v.id).collect();
+            let f = mine.iter().find(|f| f.kind != IdKind::ColumnName).or_else(|| mine.first());
+            // A finding from the column's name alone says what the name suggests.
+            let kind = f.map(|f| if f.kind == IdKind::ColumnName { identify::name_hint(&v.name).or_else(|| identify::name_hint(&v.original_name)).map(|h| h.0).unwrap_or(f.kind) } else { f.kind });
+            let quasi = quasi_reason(c);
+            let dates = v.var_type == VarType::Date || looks_like_dates(c);
             let (mask, reason) = if v.role == Role::Identifier {
                 (Mask::Pseudonymize, "It identifies respondents.".to_string())
-            } else if let Some(f) = f {
-                match f.kind {
-                    IdKind::DateOfBirth if v.var_type == VarType::Date => (Mask::DateTo { unit: DateUnit::Year }, "It looks like dates of birth.".to_string()),
-                    IdKind::Postcode | IdKind::DateOfBirth | IdKind::ColumnName if quasi.is_some() => (Mask::Keep, format!("It may hold {}; review it in the disclosure check.", f.kind.word())),
-                    _ => (Mask::Remove, format!("It may hold {}.", f.kind.word())),
-                }
             } else if is_open_text(c) {
-                (Mask::Remove, "It holds open-text answers, which can name people or places.".to_string())
+                let mut kinds: Vec<&str> = mine.iter().filter(|f| f.kind != IdKind::ColumnName).map(|f| f.kind.word()).collect();
+                kinds.dedup();
+                let also = if kinds.is_empty() { String::new() } else { format!(", and some hold {}", crate::steps::join_and(&kinds.iter().map(|k| k.to_string()).collect::<Vec<_>>())) };
+                (Mask::Remove, format!("It holds open-text answers, which can name people or places{}.", also))
+            } else if let Some(kind) = kind {
+                match kind {
+                    IdKind::DateOfBirth if dates => (Mask::DateTo { unit: DateUnit::Year }, "It looks like dates of birth; the copy keeps the year.".to_string()),
+                    IdKind::Postcode | IdKind::DateOfBirth | IdKind::ColumnName if quasi.is_some() => (Mask::Keep, format!("It may hold {}; review it in the disclosure check.", kind.word())),
+                    _ => (Mask::Remove, format!("It may hold {}.", kind.word())),
+                }
             } else {
                 (Mask::Keep, String::new())
             };
-            Suggestion { var: v.id.clone(), name: v.name.clone(), mask, reason, quasi: quasi.is_some() }
+            Suggestion { var: v.id.clone(), name: v.name.clone(), mask, reason, quasi: quasi.is_some(), dates }
         })
         .collect()
 }
@@ -584,10 +623,10 @@ pub fn disclosure(ds: &Dataset, quasi: Option<&[String]>, k: usize) -> Disclosur
         }
     }
     for f in &findings {
-        if matches!(f.kind, IdKind::ColumnName) && quasi_reason(&ds.col(&f.var).map(|c| c.var.clone()).unwrap_or_else(|| Variable::new("", "", VarType::Text, Origin::Source))).is_some() {
+        if matches!(f.kind, IdKind::ColumnName) && ds.col(&f.var).is_some_and(|c| quasi_reason(c).is_some()) {
             continue;
         }
-        if matches!(f.kind, IdKind::Postcode | IdKind::DateOfBirth) && ds.col(&f.var).is_some_and(|c| quasi_reason(&c.var).is_some()) {
+        if matches!(f.kind, IdKind::Postcode | IdKind::DateOfBirth) && ds.col(&f.var).is_some_and(|c| quasi_reason(c).is_some()) {
             continue;
         }
         if ds.col(&f.var).is_some_and(|c| is_open_text(c)) {
@@ -597,7 +636,7 @@ pub fn disclosure(ds: &Dataset, quasi: Option<&[String]>, k: usize) -> Disclosur
     }
     let chosen: Vec<&Column> = match quasi {
         Some(ids) => ds.columns.iter().filter(|c| ids.contains(&c.var.id)).collect(),
-        None => ds.columns.iter().filter(|c| quasi_reason(&c.var).is_some()).collect(),
+        None => ds.columns.iter().filter(|c| quasi_reason(c).is_some()).collect(),
     };
     let n = ds.n_rows();
     let key = |c: &Column, r: usize| -> String {
@@ -619,7 +658,7 @@ pub fn disclosure(ds: &Dataset, quasi: Option<&[String]>, k: usize) -> Disclosur
         quasi_vars.push(QuasiVar {
             id: c.var.id.clone(),
             name: c.var.name.clone(),
-            why: quasi_reason(&c.var).unwrap_or_else(|| "chosen by the person".into()),
+            why: quasi_reason(c).unwrap_or_else(|| "chosen by the person".into()),
             distinct: counts.len(),
             rare,
             rare_total,
@@ -895,6 +934,47 @@ mod tests {
         assert_eq!(get("age").mask, Mask::Keep);
         assert!(get("age").quasi && get("gender").quasi && get("joined").quasi);
         assert!(!get("comment").quasi);
+    }
+
+    #[test]
+    fn a_csv_file_of_contact_details_dates_and_numbers_gets_the_right_suggestions() {
+        let t = |v: &[&str]| ColumnData::Text(v.iter().map(|s| if s.is_empty() { None } else { Some(s.to_string()) }).collect());
+        let d = Dataset {
+            columns: vec![
+                col("v1", "dob", VarType::Text, t(&["1987-03-14", "1990-01-02", "", "1955-12-31"])),
+                col("v2", "StartDate", VarType::Text, t(&["2026-10-01 08:30:00", "2026-10-02 09:41:12", "2026-10-03 10:00:00", "2026-10-04 11:15:00"])),
+                col("v3", "nhs_number", VarType::Text, t(&["943 476 5919", "943 476 5870", "943 476 5862", "943 476 5854"])),
+                col("v4", "mobile", VarType::Text, t(&["07700 900123", "07700 900456", "07700 900789", "07700 900321"])),
+                col("v5", "LocationLatitude", VarType::Numeric, ColumnData::Num(vec![51.5, 51.6, 51.4, 51.45])),
+                col(
+                    "v6",
+                    "comments",
+                    VarType::Text,
+                    t(&["Call me on 07700 900111 please", "The wait was far too long for us", "Email me at sam@example.org", "Kind staff on the ward every day"]),
+                ),
+            ],
+            rows: (1..=4).collect(),
+            ..Default::default()
+        };
+        let s = suggest(&d);
+        let get = |n: &str| s.iter().find(|x| x.name == n).unwrap().clone();
+        // Dates a CSV file brings in as text are still dates: a date of birth keeps its year, a date-time is a quasi-identifier.
+        assert_eq!(get("dob").mask, Mask::DateTo { unit: DateUnit::Year });
+        assert!(get("dob").reason.contains("dates of birth"));
+        assert_eq!((get("StartDate").mask, get("StartDate").quasi), (Mask::Keep, true));
+        assert_eq!(get("nhs_number").mask, Mask::Remove);
+        assert!(get("nhs_number").reason.contains("identification numbers"), "{}", get("nhs_number").reason);
+        assert!(get("mobile").reason.contains("phone numbers"));
+        assert!(get("LocationLatitude").reason.contains("map coordinates"));
+        assert_eq!(get("comments").reason, "It holds open-text answers, which can name people or places, and some hold phone numbers and email addresses.");
+        // Numbers written with spaces are direct identifiers, not answers to read.
+        let r = disclosure(&d, Some(&[]), 5);
+        let direct: Vec<&str> = r.direct.iter().map(|x| x.name.as_str()).collect();
+        assert!(direct.contains(&"nhs_number") && direct.contains(&"mobile"), "{:?}", direct);
+        assert_eq!(r.open_text.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), vec!["comments"]);
+        // Cutting text dates to their year works as it does for dates.
+        let (out, _, _) = apply(&d, &ShareSpec { masks: vec![VarMask { var: "v1".into(), mask: Mask::DateTo { unit: DateUnit::Year } }], shuffle_rows: false }, b"k").unwrap();
+        assert_eq!(shown(&out.by_name("dob").unwrap()), shown_vals(&[1987.0, 1990.0, f64::NAN, 1955.0]));
     }
 
     #[test]
