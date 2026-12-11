@@ -42,7 +42,7 @@ def permissive(expr):
 def crates(manifest):
     out = "\n".join(
         subprocess.run(
-            ["cargo", "tree", "--manifest-path", manifest, "--target", target, "-e", "normal,build",
+            ["cargo", "tree", "--color", "never", "--manifest-path", manifest, "--target", target, "-e", "normal,build",
              "--prefix", "none", "--format", "{p}\t{l}", "--workspace"],
             capture_output=True, text=True, encoding="utf-8", check=True, cwd=ROOT,
         ).stdout

@@ -9,7 +9,8 @@
 #   push:
 #     tags: ["v*"]
 #
-# Not yet run for Prism Codebook: the first run is the first Mac build.
+# First run 2026-12-10, on v0.1.0: it stopped at the licence check because
+# of cargo's colour codes, fixed by CARGO_TERM_COLOR below.
 #
 # Two jobs, so the project's own code never runs with write access:
 #   build    checks out the tag, builds, signs and notarizes the .dmg, checks
@@ -41,6 +42,9 @@ permissions:
 
 env:
   TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  # Plain cargo output: the licence check reads `cargo tree`, and colour codes
+  # there hide the licences (the first run, of v0.1.0, failed on them).
+  CARGO_TERM_COLOR: never
 
 jobs:
   build:
