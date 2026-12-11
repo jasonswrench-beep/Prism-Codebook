@@ -150,6 +150,90 @@ fn acceptance_changed_response_scale_stops_reverse_coding() {
     assert_eq!(replays.len(), 2, "a Markdown and a JSON replay report");
 }
 
+/// Reverses a column of the source file by hand: valid values become `sum - x`, 99 and blanks stay.
+fn reversed_by_hand(src: &[Vec<String>], name: &str, sum: f64) -> Vec<String> {
+    column(src, name)
+        .iter()
+        .map(|v| match v.parse::<f64>() {
+            Ok(x) if x != 99.0 => format!("{}", sum - x),
+            _ => v.clone(),
+        })
+        .collect()
+}
+
+/// The fault in the course's memo of 2026-12-10: when a new wave changes the scale of one item of a Reverse code
+/// step, updating the step must move only that item to the new scale. The others keep theirs.
+#[test]
+fn updating_a_reverse_code_step_moves_only_the_item_whose_scale_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    let steps = state["recipe"]["steps"].as_array().unwrap();
+    let reverse = steps.iter().find(|s| s["title"] == "Reverse code").unwrap();
+    let id = reverse["id"].as_str().unwrap().to_string();
+    let r = call(&mut api, "replay.start", json!({ "path": fixture("wave2_scale7.csv") }));
+    assert_eq!(r["stoppedAt"], id);
+    // What the window sends: the step as it was, with trust_2 alone on the new scale.
+    let mut kind = reverse["step"].clone();
+    kind["scales"] = json!([{ "var": var_id(&state, "trust_2"), "min": 1, "max": 7 }]);
+    let r = call(&mut api, "replay.decide", json!({ "decisions": { "updates": [{ "step": id, "kind": kind }] } }));
+    assert_eq!(r["complete"], true, "{}", r);
+    let log = r["run"]["steps"].as_array().unwrap().iter().find(|s| s["step"] == id).unwrap();
+    let summary = log["outcome"]["summary"].as_str().unwrap();
+    assert!(summary.contains("trust_2 on the 1 to 7 scale") && summary.contains("trust_4 and sat_3 on the 1 to 5 scale"), "{}", summary);
+    assert!(log["outcome"]["warnings"].as_array().unwrap().is_empty(), "{}", log);
+    let s = call(&mut api, "replay.accept", json!({}));
+    let out = dir.path().join("wave2-clean.csv");
+    call(&mut api, "export.csv", json!({ "path": out }));
+    let clean = read_csv(&out);
+    let src = read_csv(Path::new(&fixture("wave2_scale7.csv")));
+    assert_eq!(column(&clean, "trust_2"), reversed_by_hand(&src, "trust_2", 8.0));
+    assert_eq!(column(&clean, "trust_4"), reversed_by_hand(&src, "trust_4", 6.0));
+    assert_eq!(column(&clean, "sat_3"), reversed_by_hand(&src, "sat_3", 6.0));
+    for name in ["trust_4", "sat_3"] {
+        assert!(column(&clean, name).iter().all(|v| ["", "1", "2", "3", "4", "5", "99"].contains(&v.as_str())), "{} left its 1 to 5 scale", name);
+    }
+    // The recipe says which item is on which scale, and the next wave checks each item against its own scale.
+    let last = s["recipe"]["history"].as_array().unwrap().last().unwrap()["summary"].as_str().unwrap().to_string();
+    assert!(last.contains("`trust_2` on 1 to 7") && last.contains("`trust_4` and `sat_3` on 1 to 5"), "{}", last);
+    // The R script reverses each item on its own scale too.
+    let script = dir.path().join("recipe.R");
+    call(&mut api, "export.r", json!({ "path": script }));
+    let rs = std::fs::read_to_string(&script).unwrap();
+    r_balanced(&rs).unwrap();
+    assert!(rs.contains("x[ok] <- 8 - x[ok]") && rs.contains("x[ok] <- 6 - x[ok]"), "{}", rs);
+    compare_with_r(&mut api, dir.path(), &fixture("wave2_scale7.csv"), &script);
+    let r = call(&mut api, "replay.start", json!({ "path": fixture("wave1.csv") }));
+    assert_eq!(r["complete"], true, "wave 1 fits every item's scale: {}", r);
+    call(&mut api, "replay.cancel", json!({}));
+}
+
+/// When every item of the step moved to the new scale, all of them are reversed on it, and an item whose values
+/// still fit its old scale is named in a warning, since that is the sign of a step updated too widely.
+#[test]
+fn updating_every_item_of_a_reverse_code_step_reverses_all_on_the_new_scale_and_warns() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut api, state) = build_wave1(dir.path());
+    let reverse = state["recipe"]["steps"].as_array().unwrap().iter().find(|s| s["title"] == "Reverse code").unwrap().clone();
+    let id = reverse["id"].as_str().unwrap().to_string();
+    call(&mut api, "replay.start", json!({ "path": fixture("wave2_scale7.csv") }));
+    let mut kind = reverse["step"].clone();
+    kind["max"] = json!(7);
+    let r = call(&mut api, "replay.decide", json!({ "decisions": { "updates": [{ "step": id, "kind": kind }] } }));
+    assert_eq!(r["complete"], true);
+    let log = r["run"]["steps"].as_array().unwrap().iter().find(|s| s["step"] == id).unwrap();
+    let warnings: Vec<&str> = log["outcome"]["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
+    assert_eq!(warnings.len(), 1, "{:?}", warnings);
+    assert!(warnings[0].contains("trust_4") && warnings[0].contains("sat_3") && !warnings[0].contains("trust_2") && warnings[0].contains("1 to 5"), "{}", warnings[0]);
+    call(&mut api, "replay.accept", json!({}));
+    let out = dir.path().join("wave2-clean.csv");
+    call(&mut api, "export.csv", json!({ "path": out }));
+    let clean = read_csv(&out);
+    let src = read_csv(Path::new(&fixture("wave2_scale7.csv")));
+    for name in ["trust_2", "trust_4", "sat_3"] {
+        assert_eq!(column(&clean, name), reversed_by_hand(&src, name, 8.0), "{}", name);
+    }
+}
+
 #[test]
 fn rename_in_a_new_wave_is_resolved_through_a_mapping() {
     let dir = tempfile::tempdir().unwrap();

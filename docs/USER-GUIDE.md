@@ -315,10 +315,10 @@ The replay stops when a step no longer fits, and shows what it expected and what
 | What happened | What to do |
 |---|---|
 | A column is missing or renamed | Choose the right column under **Columns**. The program suggests the closest name and never picks for you |
-| A response scale changed, such as 1 to 5 becoming 1 to 7 | For reverse coding, enter the new minimum and maximum and choose **Update the step** |
+| A response scale changed, such as 1 to 5 becoming 1 to 7 | For reverse coding, enter the new minimum and maximum and choose **Update the step**. Only the items named in the stop move to the new scale; the step's other items stay on their own scale, and the screen says which is which |
 | The step does not apply to this file | Write the reason and choose **Skip this step** |
 
-If an item moved to a different response scale, think about whether its scores can still be compared with earlier waves. Updating the step reverses the item correctly, but it does not make the two scales equal.
+If an item moved to a different response scale, think about whether its scores can still be compared with earlier waves. Updating the step reverses the item correctly, but it does not make the two scales equal. If an update puts an item on a new scale although all its values still fit the old one, the replay warns you, because reversing that item on the wrong scale would change every one of its values.
 
 Nothing is kept until you choose **Accept**. Your decisions then become a new recipe version, and a report is saved in the project's `replays` folder. **Cancel the replay** leaves the project as it was.
 

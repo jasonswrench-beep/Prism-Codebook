@@ -77,6 +77,33 @@ pub struct NewVar {
     pub label: String,
 }
 
+/// One item of a Reverse code step that is on a scale of its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemScale {
+    pub var: String,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// The scale a Reverse code step uses for one item: its own if it has one, otherwise the step's.
+pub fn item_scale(scales: &[ItemScale], var: &str, min: f64, max: f64) -> (f64, f64) {
+    scales.iter().find(|s| s.var == var).map(|s| (s.min, s.max)).unwrap_or((min, max))
+}
+
+/// The items of a Reverse code step grouped by scale, in the order the items are listed.
+pub fn scale_groups(vars: &[String], scales: &[ItemScale], min: f64, max: f64) -> Vec<((f64, f64), Vec<String>)> {
+    let mut out: Vec<((f64, f64), Vec<String>)> = Vec::new();
+    for v in vars {
+        let sc = item_scale(scales, v, min, max);
+        match out.iter_mut().find(|(s, _)| *s == sc) {
+            Some((_, list)) => list.push(v.clone()),
+            None => out.push((sc, vec![v.clone()])),
+        }
+    }
+    out
+}
+
 /// The settings of a step.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -148,6 +175,10 @@ pub enum StepKind {
         /// Write each result into a new variable named with this suffix instead of changing the item.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         into_suffix: Option<String>,
+        /// Items on a scale of their own, for example after a new wave changed one item's scale. Every other item
+        /// uses `min` and `max`. Empty in recipes made before this existed, which read and save as they did.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scales: Vec<ItemScale>,
     },
     #[serde(rename_all = "camelCase")]
     ScaleScore {
@@ -407,8 +438,8 @@ pub struct SchemaDiff {
 
 /// Builds the expectations for a step's inputs from the dataset it is about to be applied to.
 pub fn expectations(kind: &StepKind, ds: &Dataset) -> Vec<VarExpect> {
-    let range = match kind {
-        StepKind::ReverseCode { min, max, .. } => Some((*min, *max)),
+    let range = |id: &str| match kind {
+        StepKind::ReverseCode { min, max, scales, .. } => Some(item_scale(scales, id, *min, *max)),
         _ => None,
     };
     kind.inputs()
@@ -419,7 +450,7 @@ pub fn expectations(kind: &StepKind, ds: &Dataset) -> Vec<VarExpect> {
             original_name: c.var.original_name.clone(),
             name: c.var.name.clone(),
             var_type: c.var.var_type,
-            range,
+            range: range(&c.var.id),
         })
         .collect()
 }
@@ -982,13 +1013,24 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
             out.values_changed = changed;
             out.rows_affected = changed;
         }
-        StepKind::ReverseCode { vars, min, max, into_suffix } => {
+        StepKind::ReverseCode { vars, min, max, into_suffix, scales } => {
             if !(min < max) {
                 return Err(format!("the scale minimum ({}) must be below the maximum ({})", fmt_num(*min), fmt_num(*max)));
             }
+            for s in scales {
+                if !vars.contains(&s.var) {
+                    return Err(format!("variable {} has a scale of its own but is not one of the step's items", s.var));
+                }
+                if !(s.min < s.max) {
+                    return Err(format!("the scale minimum ({}) must be below the maximum ({})", fmt_num(s.min), fmt_num(s.max)));
+                }
+            }
+            let (step_min, step_max) = (*min, *max);
             let mut total = 0usize;
             let mut rows = vec![false; ds.n_rows()];
             for (k, id) in vars.iter().enumerate() {
+                let (min, max) = item_scale(scales, id, step_min, step_max);
+                let (min, max) = (&min, &max);
                 let i = col_idx(ds, id)?;
                 let src = ds.columns[i].clone();
                 if src.var.var_type != VarType::Numeric {
@@ -1081,12 +1123,13 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
             }
             out.values_changed = total;
             out.rows_affected = rows.iter().filter(|x| **x).count();
+            let on: Vec<String> = scale_groups(vars, scales, step_min, step_max)
+                .iter()
+                .map(|((lo, hi), items)| format!("{} on the {} to {} scale ({})", list_names(ds, items), fmt_num(*lo), fmt_num(*hi), reverse_mapping(*lo, *hi)))
+                .collect();
             out.summary = format!(
-                "Reverse coded {} on the {} to {} scale ({}). {} value{} changed; missing values were left as they were.",
-                list_names(ds, vars),
-                fmt_num(*min),
-                fmt_num(*max),
-                reverse_mapping(*min, *max),
+                "Reverse coded {}. {} value{} changed; missing values were left as they were.",
+                on.join("; "),
                 total,
                 if total == 1 { "" } else { "s" }
             );

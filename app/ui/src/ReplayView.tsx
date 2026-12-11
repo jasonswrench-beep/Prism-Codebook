@@ -189,6 +189,11 @@ export function ReplayView(props: { replay: ReplayState; state: State | null; on
               </h3>
               <p><Inline text={s.description} /></p>
               {log?.result === 'reproduced' && <p className="small"><Inline text={log.outcome?.summary} /></p>}
+              {log?.result === 'reproduced' && (log.outcome?.warnings ?? []).map((w, i) => (
+                <p key={i} className="warn small" role="status">
+                  <Inline text={w} />
+                </p>
+              ))}
               {log?.result === 'failed' && <p className="error">{log.error}</p>}
               {log?.result === 'skipped' && <p className="small">Skipped{log.reason ? `: ${log.reason}` : ''}.</p>}
               {log?.result === 'stopped' && (
@@ -214,7 +219,17 @@ export function ReplayView(props: { replay: ReplayState; state: State | null; on
                   </tbody>
                 </table>
               )}
-              {s === stopped && <StopDecision step={s.step} id={s.id} d={d} decide={decide} busy={busy} />}
+              {s === stopped && (
+                <StopDecision
+                  step={s.step}
+                  id={s.id}
+                  changed={(log?.diffs ?? []).filter((x) => x.what === 'response scale changed').map((x) => x.var)}
+                  name={name}
+                  d={d}
+                  decide={decide}
+                  busy={busy}
+                />
+              )}
               {d.updates.some((u) => u.step === s.id) && (
                 <p className="note">
                   Updated settings for this wave.{' '}
@@ -274,11 +289,42 @@ function label(r?: string): string {
   }
 }
 
-function StopDecision(props: { step: StepKind; id: string; d: Decisions; decide: (d: Decisions) => void; busy: boolean }) {
+type ItemScale = { var: string; min: number; max: number };
+
+/** The scale a Reverse code step uses for one item: its own if it has one, otherwise the step's. */
+function itemScale(s: StepKind, v: string): [number, number] {
+  const own = ((s.scales as ItemScale[] | undefined) ?? []).find((x) => x.var === v);
+  return own ? [own.min, own.max] : [Number(s.min), Number(s.max)];
+}
+
+/**
+ * The step with a new scale for the items whose scale changed, and only those. When every item changed, the step's
+ * own scale changes and no item keeps one of its own.
+ */
+export function rescaled(s: StepKind, changed: string[], min: number, max: number): StepKind {
+  const vars = (s.vars as string[]) ?? [];
+  const own = ((s.scales as ItemScale[] | undefined) ?? []).filter((x) => !changed.includes(x.var));
+  if (changed.length === 0 || vars.every((v) => changed.includes(v))) {
+    return { ...s, min, max, scales: own.length ? own : undefined };
+  }
+  const scales = [...own, ...changed.map((v) => ({ var: v, min, max }))].filter((x) => x.min !== Number(s.min) || x.max !== Number(s.max));
+  return { ...s, scales: scales.length ? scales : undefined };
+}
+
+function StopDecision(props: { step: StepKind; id: string; changed: string[]; name: (id: string) => string; d: Decisions; decide: (d: Decisions) => void; busy: boolean }) {
   const [reason, setReason] = useState('');
   const s = props.step;
-  const [min, setMin] = useState(String(s.min ?? ''));
-  const [max, setMax] = useState(String(s.max ?? ''));
+  const vars = (s.vars as string[]) ?? [];
+  const first = props.changed[0] ? itemScale(s, props.changed[0]) : [s.min, s.max];
+  const [min, setMin] = useState(String(first[0] ?? ''));
+  const [max, setMax] = useState(String(first[1] ?? ''));
+  const moving = props.changed.length ? vars.filter((v) => props.changed.includes(v)) : vars;
+  const staying = vars.filter((v) => !moving.includes(v));
+  const list = (ids: string[]) => {
+    const n = ids.map(props.name);
+    return n.length < 3 ? n.join(' and ') : `${n.slice(0, -1).join(', ')}, and ${n[n.length - 1]}`;
+  };
+  const keeps = staying.map((v) => itemScale(s, v).join(' to ')).filter((x, i, a) => a.indexOf(x) === i);
   return (
     <div className="decision">
       <p>Decide how to go on. The decision is recorded in a new recipe version.</p>
@@ -295,10 +341,15 @@ function StopDecision(props: { step: StepKind; id: string; d: Decisions; decide:
           <button
             type="button"
             disabled={props.busy}
-            onClick={() => props.decide({ ...props.d, updates: [...props.d.updates.filter((u) => u.step !== props.id), { step: props.id, kind: { ...s, min: Number(min), max: Number(max) } }] })}
+            onClick={() => props.decide({ ...props.d, updates: [...props.d.updates.filter((u) => u.step !== props.id), { step: props.id, kind: rescaled(s, props.changed, Number(min), Number(max)) }] })}
           >
             Update the step
           </button>
+          <p className="muted small" id="rescale-who">
+            {staying.length
+              ? `Only ${list(moving)} ${moving.length === 1 ? 'moves' : 'move'} to the new scale. ${list(staying)} ${staying.length === 1 ? 'stays' : 'stay'} on ${keeps.join(' and ')}, as before.`
+              : `${list(moving)} ${moving.length === 1 ? 'moves' : 'all move'} to the new scale.`}
+          </p>
         </div>
       )}
       <div className="row gap wrap">

@@ -439,8 +439,10 @@ pub fn r_script(recipe: &Recipe, raw: &RawTable, source_file: &str, created: &st
                     None => o.push(format!("{} <- out", col(var))),
                 }
             }
-            StepKind::ReverseCode { vars, min, max, into_suffix } => {
+            StepKind::ReverseCode { vars, min, max, into_suffix, scales } => {
                 for (k, id) in vars.iter().enumerate() {
+                    let (min, max) = steps::item_scale(scales, id, *min, *max);
+                    let (min, max) = (&min, &max);
                     let name = ds.col(id).map(|c| c.var.name.clone()).unwrap_or_else(|| id.clone());
                     o.push(format!("x <- {}; ok <- !is.na(x) & !pc_is_decl({}, x)", col(id), q(id)));
                     o.push(format!(

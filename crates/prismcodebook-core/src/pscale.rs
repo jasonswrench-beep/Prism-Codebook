@@ -557,6 +557,7 @@ pub fn plan(scale: &ScaleFile, ds: &Dataset, mapping: &[(u32, String)], opts: &O
                         ReverseInto::NewVariables => Some(opts.suffix.clone()),
                         ReverseInto::InPlace => None,
                     },
+                    scales: Vec::new(),
                 },
             }),
             RecodeKind::Table { pairs } => {
@@ -730,7 +731,7 @@ mod tests {
         assert_eq!(kinds, vec!["Set value labels", "Set scale membership", "Set scale membership", "Set scale membership", "Reverse code", "Scale score", "Scale score", "Scale score"]);
         // Only the confirmed reversal is applied; the suggested one is named in a note.
         match &p.steps[4].kind {
-            StepKind::ReverseCode { vars, min, max, into_suffix } => {
+            StepKind::ReverseCode { vars, min, max, into_suffix, .. } => {
                 assert_eq!(vars, &vec!["gcs_2".to_string()]);
                 assert_eq!((*min, *max), (1.0, 5.0));
                 assert_eq!(into_suffix.as_deref(), Some("_r"));

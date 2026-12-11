@@ -258,8 +258,23 @@ pub fn run(recipe: &Recipe, raw: &RawTable, decisions: &Decisions) -> (Dataset, 
         } else {
             (1..=kind.creates_count()).map(|i| format!("{}.{}", st.id, i)).collect()
         };
+        let moved_needlessly = if update.is_some() { needless_scale_moves(&st.kind, &kind, &st.expects, &ds) } else { Vec::new() };
         match steps::apply(&kind, &st.id, &creates, &mut ds) {
-            Ok(outcome) => {
+            Ok(mut outcome) => {
+                if let (false, StepKind::ReverseCode { vars, min, max, scales, .. }) = (moved_needlessly.is_empty(), &st.kind) {
+                    let names: Vec<String> = moved_needlessly.iter().map(|id| ds.col(id).map(|c| c.var.name.clone()).unwrap_or_else(|| id.clone())).collect();
+                    let old: Vec<String> = steps::scale_groups(vars, scales, *min, *max)
+                        .iter()
+                        .filter(|(_, items)| items.iter().any(|i| moved_needlessly.contains(i)))
+                        .map(|((lo, hi), _)| format!("{} to {}", fmt_num(*lo), fmt_num(*hi)))
+                        .collect();
+                    outcome.warnings.push(format!(
+                        "{} {} on the new scale, but every value in this file still fits the old one ({}). If only the other items changed scale, undo this update and update only those.",
+                        steps::join_and(&names),
+                        if names.len() == 1 { "is now reversed" } else { "are now reversed" },
+                        old.join(", ")
+                    ));
+                }
                 if update.is_some() {
                     out.steps[k].kind = kind.clone();
                     out.steps[k].expects = expects;
@@ -282,6 +297,23 @@ pub fn run(recipe: &Recipe, raw: &RawTable, decisions: &Decisions) -> (Dataset, 
     }
     let rows = ds.n_rows();
     (ds, Run { import, steps: logs, stopped_at, rows }, out)
+}
+
+/// For an updated Reverse code step: the items given a new scale although the file's values all fit the scale the
+/// step expected of them before. Reversing such an item on the new scale is almost always a mistake.
+fn needless_scale_moves(before: &StepKind, after: &StepKind, expects: &[steps::VarExpect], ds: &Dataset) -> Vec<String> {
+    let (StepKind::ReverseCode { vars, min, max, scales, .. }, StepKind::ReverseCode { min: nmin, max: nmax, scales: nscales, .. }) = (before, after) else {
+        return Vec::new();
+    };
+    let fits_old: Vec<String> = {
+        let diffs = steps::check(expects, ds);
+        vars.iter().filter(|v| !diffs.iter().any(|d| &d.var == *v)).cloned().collect()
+    };
+    vars.iter()
+        .filter(|v| fits_old.contains(v))
+        .filter(|v| steps::item_scale(scales, v, *min, *max) != steps::item_scale(nscales, v, *nmin, *nmax))
+        .cloned()
+        .collect()
 }
 
 /// Records replay decisions as a new recipe version. Call only when the run with those decisions completed.
@@ -474,11 +506,13 @@ pub fn describe_step(kind: &StepKind, ds: &Dataset) -> String {
             rules.len(),
             if rules.len() == 1 { "" } else { "s" }
         ),
-        StepKind::ReverseCode { vars, min, max, into_suffix } => format!(
-            "{} on {} to {}{}",
-            names(ds, vars),
-            fmt_num(*min),
-            fmt_num(*max),
+        StepKind::ReverseCode { vars, min, max, into_suffix, scales } => format!(
+            "{}{}",
+            steps::scale_groups(vars, scales, *min, *max)
+                .iter()
+                .map(|((lo, hi), items)| format!("{} on {} to {}", names(ds, items), fmt_num(*lo), fmt_num(*hi)))
+                .collect::<Vec<_>>()
+                .join("; "),
             into_suffix.as_ref().map(|s| format!(", into new variables ending \"{}\"", s)).unwrap_or_default()
         ),
         StepKind::ScaleScore { name, items, method, min_answered, .. } => format!(
