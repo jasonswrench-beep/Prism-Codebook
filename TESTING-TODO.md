@@ -27,7 +27,8 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 
 - [ ] Double-click `mac/Test Prism Codebook.command` on a Mac: the engine's tests, the interface build, the window's build and the licence list.
 - [ ] Double-click `mac/Open Prism Codebook.command` and walk through import, steps, export, a replay and the Waves tab; check that the file pickers, the font list for the PDF codebook (Mac font folders) and the PDF itself work.
-- [ ] Add the four signing secrets to this repository and run the Mac installer workflow (Actions, Mac installer, Run workflow) from a release tag; open the `.dmg` on a Mac that has never seen the program.
+- [x] Run the Mac installer workflow from a release tag (2026-12-10, v0.1.0): the engine's tests and the licence check pass on the hosted Mac (after turning off cargo's colour, which hid the licences on the first run), and the app is signed as Developer ID Application: Jason Wrench, notarized, accepted by Gatekeeper and stapled. The `.dmg` is on the draft release for v0.1.0.
+- [ ] Open the `.dmg` of 0.1.0 on a Mac that has never seen the program.
 
 ## Needs software not on the build computer
 
