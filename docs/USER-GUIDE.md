@@ -402,8 +402,7 @@ Masking lowers the risk that someone is recognised. It does not remove it, and t
 
 ## What is not there yet
 
-- A published download. The Windows installer can be built but is not released yet.
-- A tested Mac version.
+- A tested Mac version. The Mac installer is signed and notarized but has not yet been tried on a Mac.
 - Formulas and formatting from Excel workbooks are not kept. Only the values are read.
 - Stata files from Stata 7 and earlier are not read.
 - Names of people inside open-text answers are found only in some sentences. Read open text yourself before you share it.

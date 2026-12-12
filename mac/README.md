@@ -1,7 +1,7 @@
 # Prism Codebook on a Mac
 
-Prism Codebook is built and tested on Windows. Everything needed for a Mac version is here, and it has not yet been
-built or run on a Mac.
+Prism Codebook is built and tested on Windows. Everything needed for a Mac version is here. The signed installer is built on a
+hosted Mac, but the program has not yet been run on a Mac.
 
 - `Open Prism Codebook.command`: double-click in the Finder to build the window from this folder and open it.
 - `Test Prism Codebook.command`: double-click to run every automatic check: the engine's tests, the interface's type

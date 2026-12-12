@@ -28,11 +28,11 @@ The [user guide](docs/USER-GUIDE.md) explains every screen and step, and starts 
 |---|---|
 | `RUN PRISM CODEBOOK.bat` | Starts the window from the source. The first start compiles it, which takes a few minutes. |
 | `TEST PRISM CODEBOOK.bat` | Runs the engine's tests, the interface's type check and build, and the licence check. |
-| `BUILD PRISM CODEBOOK INSTALLER.bat` | Builds the Windows installer from a commit tagged with the version (`v0.1.0`), with nothing uncommitted. |
+| `BUILD PRISM CODEBOOK INSTALLER.bat` | Builds the Windows installer from a commit tagged with the version (`v0.1.1`), with nothing uncommitted. |
 | `mac/Open Prism Codebook.command` | The Mac version of the first: double-click in the Finder. |
 | `mac/Test Prism Codebook.command` | The Mac version of the second, which also builds the window. |
 
-Building needs Rust (1.92 or later) and Node.js. No installer has been published yet. The Mac version is prepared but has not been built on a Mac yet; see `mac/README.md`.
+Building needs Rust (1.92 or later) and Node.js. Signed installers for Windows and for Macs with Apple silicon are on the repository's Releases page. The Mac installer is built on a hosted Mac but has not yet been tried on a Mac; see `mac/README.md`.
 
 The command-line tool can replay a recipe without the window:
 
