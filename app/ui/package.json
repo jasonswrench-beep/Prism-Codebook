@@ -1,7 +1,7 @@
 {
   "name": "prismcodebook-ui",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The Prism Codebook interface: a React and TypeScript page that the Tauri window wraps.",
   "license": "Apache-2.0",
   "type": "module",

@@ -23,6 +23,7 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 - [x] Install, run and uninstall the Windows installer 0.1.0, unsigned and then signed (2026-12-10, on the build computer, by a script): a silent install into another folder, the Start menu shortcut and the entry in the app list, then in the installed window five steps on `wave1.csv`, a changed step, undo, every export, and the start of a replay on `wave2.csv`. Uninstalling removed the program and left the project folder. The file pickers and the installer's own pages were not used.
 - [x] The same script on the Windows installer 0.1.1, unsigned and then signed (2026-12-12): every check passed, and the signed program and uninstaller are signed and timestamped.
 - [ ] Install 0.1.1 over an installed 0.1.0 and check that it updates in place and keeps the project folders.
+- [ ] With 0.1.2 (decision 73): install it from Prism Hub over a copy that has no shortcuts, and check that the Start menu entry and the desktop icon appear; then remove only the desktop icon, install again with `/P /UPDATE`, and check that it stays removed. The hook was compiled into the 0.1.1 installer script on 2026-12-12 but not run.
 - [ ] Run the signed installer by hand, page by page, on a Windows computer that has never had the program or its build tools.
 
 ## Needs a Mac

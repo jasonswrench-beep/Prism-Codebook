@@ -28,7 +28,7 @@ The [user guide](docs/USER-GUIDE.md) explains every screen and step, and starts 
 |---|---|
 | `RUN PRISM CODEBOOK.bat` | Starts the window from the source. The first start compiles it, which takes a few minutes. |
 | `TEST PRISM CODEBOOK.bat` | Runs the engine's tests, the interface's type check and build, and the licence check. |
-| `BUILD PRISM CODEBOOK INSTALLER.bat` | Builds the Windows installer from a commit tagged with the version (`v0.1.1`), with nothing uncommitted. |
+| `BUILD PRISM CODEBOOK INSTALLER.bat` | Builds the Windows installer from a commit tagged with the version (`v0.1.2`), with nothing uncommitted. |
 | `mac/Open Prism Codebook.command` | The Mac version of the first: double-click in the Finder. |
 | `mac/Test Prism Codebook.command` | The Mac version of the second, which also builds the window. |
 

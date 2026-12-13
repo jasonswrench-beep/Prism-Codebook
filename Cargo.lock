@@ -370,7 +370,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "prismcodebook-api"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "prismcodebook-core",
  "prismcodebook-io",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "prismcodebook-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "prismcodebook-api",
  "serde_json",
@@ -391,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "prismcodebook-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "regex",
  "serde",
@@ -403,7 +403,7 @@ dependencies = [
 
 [[package]]
 name = "prismcodebook-io"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "calamine",
  "encoding_rs",
