@@ -101,7 +101,7 @@ Choose **New project from a data file** on the start screen, or **New** at the t
 
 **Files it reads:** CSV and other separated text (`.csv`, `.tsv`, `.txt`), Excel and OpenDocument workbooks (`.xlsx`, `.xls`, `.xlsm`, `.ods`), SPSS (`.sav`, `.zsav`) and Stata (`.dta`).
 
-**How the file is read.** The program works out the separator, the character encoding and the row that holds the names. If names or accented letters look wrong, change these settings and choose **Read again**. For a workbook, choose the sheet. SPSS and Stata files need none of this.
+**How the file is read.** The program works out the separator, the character encoding and the row that holds the names. If names or accented letters look wrong, change these settings and choose **Read again**. Survey systems often put the question text, and sometimes a row of import IDs, under the names. The program looks for those rows and makes the question text into labels; **Rows above the data** changes what it found. For a workbook, choose the sheet. SPSS and Stata files need none of this.
 
 **Confirm each variable.** Check the table before you go on:
 
@@ -174,7 +174,7 @@ In lists such as value labels, a semicolon separates one entry from the next. To
 | Flag failed attention check | Marks rows that did not give a correct answer |
 | Exclude flagged rows | Leaves out the rows a flag marks |
 
-A flag never removes anyone. It adds a variable that is 1 for marked rows. Look at those rows first, then use **Exclude flagged rows** if you decide to leave them out. The original file keeps every row.
+A flag never removes anyone. It adds a variable that is 1 for marked rows. Look at those rows first, then use **Exclude flagged rows** if you decide to leave them out. The original file keeps every row. To do both at once, tick **Then exclude the flagged rows, as a second step** before you apply the flag.
 
 A fraction of the median is worked out again for each new wave. A number of seconds stays the same.
 
@@ -198,6 +198,7 @@ A fraction of the median is worked out again for each new wave. A number of seco
 | Set scale membership | Records which scale an item belongs to and its lowest and highest response |
 | Rename | Changes a variable's name. Earlier and later steps keep working |
 | Relabel | Changes a variable's description |
+| Write a note | Adds notes to a variable for the dictionary and the codebook. Each line is a note of its own, and an empty box removes them |
 | Set measurement level | Nominal, ordinal or scale |
 | Convert text to numeric | Reads text as numbers. It can stop at values that are not numbers, or make them system missing |
 | Convert numeric to text | Writes numbers as text |
@@ -280,7 +281,7 @@ If the scale was made in Prism Survey, its `.pscale` file already knows the word
 1. On the Recipe tab choose **Link a scale…** and pick the file.
 2. Check which column holds each item. Compare the wording, not only the number.
 3. Choose whether reversed items go into new variables (named with `_r`) or change the items themselves.
-4. Choose whether to add scores, and what percentage of a score's items must be answered.
+4. Choose whether to add scores, and what percentage of a score's items must be answered. If the scale file says how many, that is filled in for you.
 5. Read **What will be added**, then choose **Add these steps**.
 
 If your data file was already reversed by the survey system, do not reverse it again.
@@ -368,7 +369,7 @@ The Share tab writes a separate copy with identifying details removed or masked.
    | Blank rare values | Blanks values held by only a few rows |
 
 2. **Tick the quasi-identifiers.** These are details that do not name anyone alone but may do so together, such as age, postcode and job.
-3. **Read the disclosure review.** It counts rows whose combination of these details is rare or unique, and lists open-text answers that someone should read.
+3. **Read the disclosure review.** It counts rows whose combination of these details is rare or unique, and lists open-text answers that someone should read. A missing value counts as a value of its own, and the review says how many combinations hold one.
 4. **Choose Save the shareable copy.** The copy goes into the project's `shares` folder with a record of the masking and the review. You can add SPSS, Excel, Stata or R files.
 
 If identifiers were replaced with codes, the list that links codes to people is saved separately in the project's `private` folder. **Never send that file, or the whole project folder, with the copy.**

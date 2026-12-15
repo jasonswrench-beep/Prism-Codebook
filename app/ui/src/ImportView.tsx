@@ -22,13 +22,13 @@ export function ImportView(props: { initial: ImportPreview; onCreated: (s: State
   const [folder, setFolder] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [opts, setOpts] = useState({ delimiter: p.delimiter ?? '', encoding: p.encoding ?? '', sheet: p.sheet ?? '', headerRow: '1' });
+  const [opts, setOpts] = useState({ delimiter: p.delimiter ?? '', encoding: p.encoding ?? '', sheet: p.sheet ?? '', headerRow: '1', headerRows: p.headerRows ?? 'detect' });
 
   async function reread() {
     setError(null);
     setBusy(true);
     try {
-      const np = await call<ImportPreview>('import.preview', { path: p.path, delimiter: opts.delimiter, encoding: opts.encoding, sheet: opts.sheet, headerRow: Number(opts.headerRow) || 1 });
+      const np = await call<ImportPreview>('import.preview', { path: p.path, delimiter: opts.delimiter, encoding: opts.encoding, sheet: opts.sheet, headerRow: Number(opts.headerRow) || 1, headerRows: opts.headerRows });
       setP(np);
       setChoices(np.columns.map(fromGuess));
     } catch (e) {
@@ -59,6 +59,7 @@ export function ImportView(props: { initial: ImportPreview; onCreated: (s: State
         encoding: opts.encoding,
         sheet: opts.sheet,
         headerRow: Number(opts.headerRow) || 1,
+        headerRows: opts.headerRows,
         columns: choices,
       });
       props.onCreated(s);
@@ -161,6 +162,17 @@ export function ImportView(props: { initial: ImportPreview; onCreated: (s: State
           <label className="field">
             <span>Row with the names</span>
             <input value={opts.headerRow} onChange={(e) => setOpts({ ...opts, headerRow: e.target.value })} inputMode="numeric" size={4} />
+          </label>
+        )}
+        {p.format === 'csv' && (
+          <label className="field">
+            <span>Rows above the data</span>
+            <select value={opts.headerRows} onChange={(e) => setOpts({ ...opts, headerRows: e.target.value })}>
+              <option value="detect">Find them</option>
+              <option value="names">Names only</option>
+              <option value="namesLabels">Names, question text</option>
+              <option value="namesLabelsIds">Names, question text, import IDs</option>
+            </select>
           </label>
         )}
         {p.format !== 'spss' && p.format !== 'stata' && (

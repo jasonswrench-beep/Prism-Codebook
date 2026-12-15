@@ -134,6 +134,9 @@ pub enum StepKind {
     Relabel { var: String, label: String },
     #[serde(rename_all = "camelCase")]
     SetValueLabels { vars: Vec<String>, labels: Vec<ValueLabel> },
+    /// Replaces a variable's notes, one per line. Notes are documentation: they go to the dictionary and the codebook.
+    #[serde(rename_all = "camelCase")]
+    SetNote { var: String, note: String },
     #[serde(rename_all = "camelCase")]
     SetLevel { vars: Vec<String>, level: Level },
     #[serde(rename_all = "camelCase")]
@@ -294,6 +297,7 @@ impl StepKind {
             StepKind::Rename { .. } => "Rename",
             StepKind::Relabel { .. } => "Relabel",
             StepKind::SetValueLabels { .. } => "Set value labels",
+            StepKind::SetNote { .. } => "Write a note",
             StepKind::SetLevel { .. } => "Set measurement level",
             StepKind::SetScale { .. } => "Set scale membership",
             StepKind::ToNumeric { .. } => "Convert to numeric",
@@ -325,6 +329,7 @@ impl StepKind {
             | StepKind::ReverseCode { vars, .. } => vars.clone(),
             StepKind::Rename { var, .. }
             | StepKind::Relabel { var, .. }
+            | StepKind::SetNote { var, .. }
             | StepKind::ToNumeric { var, .. }
             | StepKind::ToText { var }
             | StepKind::Recode { var, .. }
@@ -360,6 +365,7 @@ impl StepKind {
             | StepKind::ReverseCode { vars, .. } => all(vars),
             StepKind::Rename { var, .. }
             | StepKind::Relabel { var, .. }
+            | StepKind::SetNote { var, .. }
             | StepKind::ToNumeric { var, .. }
             | StepKind::ToText { var }
             | StepKind::Recode { var, .. }
@@ -784,6 +790,12 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
             col.var.label = label.clone();
             event(&mut col.var, step, format!("Label set to \"{}\".", label));
             out.summary = format!("Relabeled `{}`.", col.var.name);
+        }
+        StepKind::SetNote { var, note } => {
+            let i = col_idx(ds, var)?;
+            let col = &mut ds.columns[i];
+            col.var.notes = note.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+            out.summary = format!("{} `{}`.", if col.var.notes.is_empty() { "Removed the note on" } else { "Wrote a note on" }, col.var.name);
         }
         StepKind::SetValueLabels { vars, labels } => {
             for id in vars {
@@ -1335,7 +1347,7 @@ pub fn apply(kind: &StepKind, step: &str, creates: &[String], ds: &mut Dataset) 
                     xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
                     let median = crate::profile::quantile(&xs, 0.5);
                     let cut = median * frac;
-                    (cut, format!("under {} of the median duration (the median of this file is {}, so the cutoff is {})", fmt_num(*frac), fmt_num(median), fmt_num(cut)))
+                    (cut, format!("under {} of the median duration (the median of this file is {}, so the cutoff is {})", fmt_num(*frac), fmt_short(median), fmt_short(cut)))
                 }
                 _ => return Err("give the cutoff either in seconds or as a fraction of the median, not both".into()),
             };

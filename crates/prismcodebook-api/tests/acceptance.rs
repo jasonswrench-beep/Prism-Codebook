@@ -341,6 +341,31 @@ fn multi_header_layout_gives_names_and_labels() {
     assert_eq!(cols[1]["varType"], "numeric");
 }
 
+#[test]
+fn question_text_without_import_ids_is_read_the_same_way_on_replay_and_in_r() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str, rows: &str| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, format!("id,q1,q2\nResponse ID,How satisfied are you?,\"Hours, per week\"\n{}", rows)).unwrap();
+        p.to_str().unwrap().to_string()
+    };
+    let (one, two) = (file("one.csv", "R_1,4,30\nR_2,3,41\n"), file("two.csv", "R_3,4,10\nR_4,3,20\nR_5,1,20\n"));
+    let mut api = Api::new();
+    let s = call(&mut api, "project.create", json!({ "folder": dir.path().join("p").to_str().unwrap(), "path": one }));
+    assert_eq!((s["rows"].as_u64(), s["variables"][1]["type"].as_str()), (Some(2), Some("numeric")));
+    let out = call(&mut api, "step.apply", json!({ "step": { "type": "setNote", "var": var_id(&s, "q2"), "note": "Asked in wave 1 only.\n\nSelf-reported." } }));
+    assert_eq!(out["state"]["variables"][2]["notes"], json!(["Asked in wave 1 only.", "Self-reported."]));
+    let r = call(&mut api, "replay.start", json!({ "path": two }));
+    assert_eq!((r["complete"].as_bool(), r["rows"].as_u64()), (Some(true), Some(3)));
+    let script = dir.path().join("clean.R");
+    call(&mut api, "export.r", json!({ "path": script.to_str().unwrap() }));
+    let script = std::fs::read_to_string(script).unwrap();
+    assert!(script.contains("first <- header_row + 2"), "{}", script);
+    // The person can say the row is data.
+    let p = call(&mut api, "import.preview", json!({ "path": one, "headerRows": "names" }));
+    assert_eq!((p["rows"].as_u64(), p["headerRows"].as_str()), (Some(3), Some("names")));
+}
+
 fn api_preview(mut api: Api, path: &str) -> Value {
     call(&mut api, "import.preview", json!({ "path": path }))
 }
@@ -708,7 +733,8 @@ fn a_shareable_copy_masks_what_was_chosen_and_records_it() {
     // The copy in SPSS, Excel and Stata too: the losses are shown first and nothing is written until confirmed.
     let ask = call(&mut api, "share.export", json!({ "spec": spec, "name": "formats", "formats": ["spss", "xlsx", "stata", "rds"] }));
     assert_eq!(ask["needsConfirm"], true);
-    assert!(ask["losses"]["stata"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("Measurement levels")));
+    assert!(ask["losses"]["stata"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("Stata has no declared missing codes")));
+    assert!(!ask["losses"].to_string().contains("dictionary keeps"), "{}", ask["losses"]);
     assert!(!dir.path().join("study").join("shares").join("formats").exists());
     let out3 = call(&mut api, "share.export", json!({ "spec": spec, "name": "formats", "formats": ["spss", "xlsx", "stata", "rds"], "confirm": true }));
     let f3 = Path::new(out3["folder"].as_str().unwrap()).to_path_buf();

@@ -53,6 +53,15 @@ pub fn fmt_num(v: f64) -> String {
     s
 }
 
+/// A number for reading, not for data: at most 4 decimals, or 4 significant digits below 0.001.
+pub fn fmt_short(v: f64) -> String {
+    let a = v.abs();
+    let digits = if a >= 0.001 || a == 0.0 || !a.is_finite() { 4 } else { (3 - a.log10().floor() as i32).clamp(4, 300) as usize };
+    let s = format!("{:.*}", digits, v);
+    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { &s };
+    if s == "-0" { "0".into() } else { s.to_string() }
+}
+
 /// [`fmt_num`] appended to `out`, without a separate allocation.
 pub fn fmt_num_into(out: &mut String, v: f64) {
     use std::fmt::Write;
@@ -429,6 +438,13 @@ impl Dataset {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_numbers_are_for_reading() {
+        for (x, want) in [(93.89999999999999, "93.9"), (3.8333333333333335, "3.8333"), (-2.0, "-2"), (1200.0, "1200"), (0.0, "0"), (-0.00001234567, "-0.00001235"), (0.1 + 0.2, "0.3")] {
+            assert_eq!(fmt_short(x), want);
+        }
+    }
 
     #[test]
     fn canonical_numbers() {

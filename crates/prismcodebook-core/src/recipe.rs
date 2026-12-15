@@ -399,6 +399,14 @@ pub fn cell_text(c: CellRef<'_>) -> String {
     }
 }
 
+/// A cell for the preview: numbers are shortened for reading, and the data keep every digit.
+fn sample_text(c: CellRef<'_>) -> String {
+    match c {
+        CellRef::Num(x) => fmt_short(x),
+        _ => cell_text(c),
+    }
+}
+
 /// Shows what a step would do without applying it.
 pub fn preview(ds: &Dataset, kind: &StepKind, next_id: &str) -> Preview {
     let creates: Vec<String> = (1..=kind.creates_count()).map(|i| format!("{}.{}", next_id, i)).collect();
@@ -424,7 +432,11 @@ pub fn preview(ds: &Dataset, kind: &StepKind, next_id: &str) -> Preview {
                                 changed += 1;
                                 rows_hit.insert(r);
                                 if samples.len() < 12 {
-                                    samples.push(Sample { row: ds.rows[r], variable: w.var.name.clone(), before: cell_text(a), after: cell_text(b) });
+                                    let (mut before, mut after) = (sample_text(a), sample_text(b));
+                                    if before == after {
+                                        (before, after) = (cell_text(a), cell_text(b));
+                                    }
+                                    samples.push(Sample { row: ds.rows[r], variable: w.var.name.clone(), before, after });
                                 }
                             }
                         }
@@ -451,7 +463,7 @@ pub fn preview(ds: &Dataset, kind: &StepKind, next_id: &str) -> Preview {
                         if samples.len() >= 18 {
                             break;
                         }
-                        samples.push(Sample { row: work.rows[r], variable: nc.var.name.clone(), before: String::new(), after: cell_text(nc.data.get(r)) });
+                        samples.push(Sample { row: work.rows[r], variable: nc.var.name.clone(), before: String::new(), after: sample_text(nc.data.get(r)) });
                     }
                 }
             }
@@ -487,6 +499,8 @@ pub fn describe_step(kind: &StepKind, ds: &Dataset) -> String {
         StepKind::Relabel { var, label } if label.is_empty() => format!("{}: label removed", names(ds, &[var.clone()])),
         StepKind::Relabel { var, label } => format!("{} labeled \"{}\"", names(ds, &[var.clone()]), label),
         StepKind::SetValueLabels { vars, labels } => format!("{}: {}", names(ds, vars), labels.iter().map(|l| format!("{} = {}", l.value.display(), l.label)).collect::<Vec<_>>().join("; ")),
+        StepKind::SetNote { var, note } if note.trim().is_empty() => format!("{}: note removed", names(ds, &[var.clone()])),
+        StepKind::SetNote { var, note } => format!("{} noted \"{}\"", names(ds, &[var.clone()]), note.split_whitespace().collect::<Vec<_>>().join(" ")),
         StepKind::SetLevel { vars, level } => format!("{} set to {}", names(ds, vars), level.word()),
         StepKind::SetScale { vars, scale, min, max } => format!(
             "{} in scale \"{}\"{}",

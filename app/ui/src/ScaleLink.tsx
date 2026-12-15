@@ -25,6 +25,7 @@ interface ScaleRead {
   subscales: { name: string; items: number[] }[];
   items: ItemMatch[];
   stems: string[];
+  shareAnswered: number;
 }
 
 interface Plan {
@@ -63,6 +64,11 @@ export function ScaleLink(props: { state: State; onState: (s: State, message?: s
       const m: Record<number, string> = {};
       for (const it of r.items) if (it.var) m[it.number] = it.var;
       setMapping(m);
+      // The scale's own rule for how many items must be answered, until the person changes it.
+      if (p !== path) {
+        setOpts((o) => ({ ...o, minAnswered: r.shareAnswered }));
+        setShare(String(Math.round(r.shareAnswered * 10000) / 100));
+      }
     } catch (e) {
       setError(errorText(e));
     }

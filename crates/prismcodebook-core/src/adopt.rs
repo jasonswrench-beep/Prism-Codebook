@@ -94,7 +94,7 @@ fn changes_in_place(kind: &StepKind) -> Option<Vec<String>> {
 
 /// Whether a step's result depends on the values of its inputs (and not only on their names).
 fn reads_values(kind: &StepKind) -> bool {
-    !matches!(kind, StepKind::Rename { .. } | StepKind::Relabel { .. } | StepKind::SetValueLabels { .. } | StepKind::SetLevel { .. } | StepKind::SetScale { .. } | StepKind::SetMissing { .. })
+    !matches!(kind, StepKind::Rename { .. } | StepKind::Relabel { .. } | StepKind::SetNote { .. } | StepKind::SetValueLabels { .. } | StepKind::SetLevel { .. } | StepKind::SetScale { .. } | StepKind::SetMissing { .. })
 }
 
 fn find_source(other: &crate::table::SourceVar, this: &Recipe, ds: &Dataset) -> Option<(String, &'static str)> {

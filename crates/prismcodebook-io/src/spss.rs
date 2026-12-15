@@ -1160,10 +1160,8 @@ pub fn write(ds: &Dataset, file_label: &str, created: (&str, &str)) -> SpssWrite
     if !codes.is_empty() {
         flush(&mut w, &mut codes, &mut pending);
     }
-    let has_ids_or_notes = ds.columns.iter().any(|c| !c.var.notes.is_empty() || !c.var.history.is_empty());
-    if has_ids_or_notes {
-        losses.push("Variable IDs, notes and the plain-language explanations are not part of the SPSS format; the sidecar dictionary keeps them.".into());
-    }
+    // Variable IDs, notes and explanations are not listed: every export writes the dictionary that keeps them beside the
+    // file, so nothing is lost, and a warning shown every time is not read when it matters.
     SpssWrite { bytes: w.b, losses, renamed }
 }
 

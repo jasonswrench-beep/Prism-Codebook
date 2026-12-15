@@ -47,7 +47,7 @@ export function fill(step: StepKind, variables: Variable[]): Filled {
     if (v !== undefined && v !== null) f[k] = String(v);
   };
   const name = (id: string) => variables.find((v) => v.id === id)?.name ?? id;
-  for (const k of ['name', 'label', 'reason', 'rule', 'formula', 'min', 'max', 'method', 'minAnswered', 'otherwise', 'flag', 'separator', 'prefix', 'indexName', 'indexLabel', 'index', 'scale', 'level', 'unparsable', 'blank', 'flagName']) text(k, s[k]);
+  for (const k of ['name', 'label', 'note', 'reason', 'rule', 'formula', 'min', 'max', 'method', 'minAnswered', 'otherwise', 'flag', 'separator', 'prefix', 'indexName', 'indexLabel', 'index', 'scale', 'level', 'unparsable', 'blank', 'flagName']) text(k, s[k]);
   switch (step.type) {
     case 'setMissing':
       f.codes = pairsField(s.codes);

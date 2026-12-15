@@ -522,7 +522,7 @@ function ExportView(props: { state: State; onState: (s: State) => void; onMessag
             <strong>Ready to export {picked.length === 1 ? 'one file' : `${picked.length} files`}.</strong>
             <p>
               {props.state.rows} rows, {props.state.variables.length} variables, recipe version {props.state.recipe.version}. Declared missing codes stay documented in every format that can hold them;
-              you are asked first where a format cannot.
+              you are asked first where a format cannot. Notes, variable IDs and explanations are in the dictionary written beside SPSS, Stata and R files.
             </p>
           </div>
         </div>

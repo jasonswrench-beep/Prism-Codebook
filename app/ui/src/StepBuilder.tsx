@@ -29,6 +29,7 @@ export const KINDS: { type: string; label: string }[] = [
   { type: 'unstack', label: 'Unstack rows into variables' },
   { type: 'merge', label: 'Merge columns from another file' },
   { type: 'setValueLabels', label: 'Set value labels' },
+  { type: 'setNote', label: 'Write a note' },
   { type: 'setScale', label: 'Set scale membership' },
   { type: 'rename', label: 'Rename' },
   { type: 'relabel', label: 'Relabel' },
@@ -201,6 +202,10 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
     return nums.length ? { min: String(Math.min(...nums)), max: String(Math.max(...nums)) } : { min: '', max: '' };
   }, [v1, state.variables]);
 
+  // The note a variable has already is shown to be changed, and an empty box removes it.
+  const noteText = f.note ?? (state.variables.find((x) => x.id === v1)?.notes ?? []).join('\n');
+  const isFlag = ['flag', 'flagSpeed', 'flagStraightline', 'flagAttention'].includes(type);
+
   const forText = state.variables.find((x) => x.id === v1)?.type === 'text';
 
   function build(): StepKind {
@@ -313,6 +318,8 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
         return { type, var: needVars()[0], name: need('name', 'the new name') };
       case 'relabel':
         return { type, var: needVars()[0], label: f.label ?? '' };
+      case 'setNote':
+        return { type, var: needVars()[0], note: noteText };
       case 'setLevel':
         return { type, vars: needVars(), level: f.level || 'nominal' };
       case 'toNumeric':
@@ -350,6 +357,14 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
       setPreview(null);
       setNote('');
       setF({});
+      if (isFlag && f.exclude === 'yes') {
+        // The flag stays its own step; leaving the rows out is the next one, so either can be changed or undone alone.
+        props.onApplied(r.state, r.outcome.summary);
+        const flag = r.state.variables[r.state.variables.length - 1];
+        const x = await call<{ state: State; outcome: { summary: string } }>('step.apply', { step: { type: 'excludeFlagged', flag: flag.id }, note });
+        props.onApplied(x.state, `${r.outcome.summary} ${x.outcome.summary}`);
+        return;
+      }
       props.onApplied(r.state, r.outcome.summary);
     } catch (e) {
       setError(e instanceof Error ? e.message : errorText(e));
@@ -358,7 +373,7 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
     }
   }
 
-  const single = ['recode', 'standardize', 'splitMultiple', 'rename', 'relabel', 'toNumeric', 'toText', 'flagSpeed', 'flagAttention'].includes(type);
+  const single = ['recode', 'standardize', 'splitMultiple', 'rename', 'relabel', 'setNote', 'toNumeric', 'toText', 'flagSpeed', 'flagAttention'].includes(type);
   const pickerVars = ['reverseCode', 'scaleScore', 'standardize', 'toText', 'flagSpeed', 'flagStraightline'].includes(type) ? numeric : type === 'toNumeric' ? state.variables.filter((v) => v.type === 'text') : state.variables;
   const usesVars = !['compute', 'flag', 'excludeFlagged', 'merge'].includes(type);
   const pickerLabel = type === 'stack' ? 'Variables to stack, in position order' : type === 'unstack' ? 'Variables to spread into columns' : single ? 'Variable' : 'Variables';
@@ -527,6 +542,11 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
               </Field>
             </>
           )}
+          {type === 'setNote' && (
+            <Field label="Note" hint="Goes into the dictionary and the codebook. Each line is a note of its own; an empty box removes them.">
+              <textarea value={noteText} onChange={set('note')} rows={3} />
+            </Field>
+          )}
           {type === 'flagSpeed' && (
             <div className="row gap wrap">
               <Field label="Cutoff by">
@@ -557,6 +577,12 @@ export function StepBuilder(props: { state: State; selected: string[]; onApplied
                 </select>
               </Field>
             </>
+          )}
+          {isFlag && !editing && (
+            <label className="check">
+              <input type="checkbox" checked={f.exclude === 'yes'} onChange={(e) => setF({ ...f, exclude: e.target.checked ? 'yes' : 'no' })} />
+              Then exclude the flagged rows, as a second step
+            </label>
           )}
           {type === 'standardize' && (
             <>

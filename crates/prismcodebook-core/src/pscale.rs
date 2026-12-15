@@ -21,6 +21,9 @@ pub struct ScaleFile {
     pub title: String,
     #[serde(default)]
     pub short_name: Option<String>,
+    /// What the items' columns are called, before the item number: `tb_` gives `tb_1`, `tb_2`.
+    #[serde(default)]
+    pub variable_stem: Option<String>,
     pub response: Response,
     pub items: Vec<Item>,
     #[serde(default)]
@@ -174,6 +177,9 @@ pub struct Scoring {
     pub has_total: bool,
     #[serde(default)]
     pub total_name: Option<String>,
+    /// How many of the scale's items must be answered for a total; a subscale asks for the same share of its items.
+    #[serde(default)]
+    pub min_answered: Option<u32>,
 }
 
 fn yes() -> bool {
@@ -182,7 +188,22 @@ fn yes() -> bool {
 
 impl Default for Scoring {
     fn default() -> Self {
-        Scoring { subscale_method: Method::Sum, total_method: Method::Sum, total_from: TotalFrom::Items, has_total: true, total_name: None }
+        Scoring { subscale_method: Method::Sum, total_method: Method::Sum, total_from: TotalFrom::Items, has_total: true, total_name: None, min_answered: None }
+    }
+}
+
+impl ScaleFile {
+    /// The share of a score's items that must be answered, from 0 to 1: what the scale says, or every item.
+    pub fn share_answered(&self) -> f64 {
+        match self.scoring.as_ref().and_then(|s| s.min_answered) {
+            Some(n) if n >= 1 && !self.items.is_empty() => (n as f64 / self.items.len() as f64).min(1.0),
+            _ => 1.0,
+        }
+    }
+
+    /// The stem the scale names for its columns, in the form [`split_name`] gives.
+    fn stem(&self) -> Option<String> {
+        self.variable_stem.as_deref().map(|s| s.trim().trim_end_matches(['_', '.', '-']).to_lowercase()).filter(|s| !s.is_empty())
     }
 }
 
@@ -248,8 +269,8 @@ fn split_name(name: &str) -> Option<(String, u32)> {
     Some((stem.to_lowercase(), n))
 }
 
-/// Stems under which every item number of the scale has exactly one numeric source column, best first: a stem that
-/// matches the scale's short name, then shorter stems.
+/// Stems under which every item number of the scale has exactly one numeric source column, best first: the stem the
+/// scale itself names (offered as soon as one column has it), a stem that matches its short name, then shorter stems.
 pub fn stems(scale: &ScaleFile, ds: &Dataset) -> Vec<String> {
     let numbers: Vec<u32> = scale.items.iter().map(|i| i.number).collect();
     let mut by_stem: std::collections::BTreeMap<String, Vec<u32>> = Default::default();
@@ -261,13 +282,14 @@ pub fn stems(scale: &ScaleFile, ds: &Dataset) -> Vec<String> {
             by_stem.entry(stem).or_default().push(n);
         }
     }
+    let own = scale.stem();
     let mut out: Vec<String> = by_stem
         .into_iter()
-        .filter(|(_, ns)| numbers.iter().all(|n| ns.iter().filter(|m| *m == n).count() == 1))
+        .filter(|(s, ns)| (Some(s) == own.as_ref() && numbers.iter().any(|n| ns.contains(n))) || numbers.iter().all(|n| ns.iter().filter(|m| *m == n).count() == 1))
         .map(|(s, _)| s)
         .collect();
     let short = scale.short_name.as_deref().map(|s| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>()).unwrap_or_default();
-    out.sort_by_key(|s| (!(short.len() > 1 && s.chars().filter(|c| c.is_alphanumeric()).collect::<String>() == short), s.len(), s.clone()));
+    out.sort_by_key(|s| (Some(s) != own.as_ref(), !(short.len() > 1 && s.chars().filter(|c| c.is_alphanumeric()).collect::<String>() == short), s.len(), s.clone()));
     out
 }
 
@@ -338,9 +360,10 @@ pub struct Options {
     pub include_suggested: bool,
     #[serde(default = "yes")]
     pub scores: bool,
-    /// The share of a score's items that must be answered for a score, from 0 to 1. 1 means every item.
-    #[serde(default = "one")]
-    pub min_answered: f64,
+    /// The share of a score's items that must be answered for a score, from 0 to 1. 1 means every item; left out, the
+    /// scale's own rule is used.
+    #[serde(default)]
+    pub min_answered: Option<f64>,
     /// Names chosen for the scores, by subscale name; the total is under the key "total".
     #[serde(default)]
     pub score_names: std::collections::BTreeMap<String, String>,
@@ -349,13 +372,10 @@ pub struct Options {
 fn default_suffix() -> String {
     "_r".into()
 }
-fn one() -> f64 {
-    1.0
-}
 
 impl Default for Options {
     fn default() -> Self {
-        Options { reverse_into: ReverseInto::NewVariables, suffix: default_suffix(), include_suggested: false, scores: true, min_answered: 1.0, score_names: Default::default() }
+        Options { reverse_into: ReverseInto::NewVariables, suffix: default_suffix(), include_suggested: false, scores: true, min_answered: None, score_names: Default::default() }
     }
 }
 
@@ -587,10 +607,11 @@ pub fn plan(scale: &ScaleFile, ds: &Dataset, mapping: &[(u32, String)], opts: &O
 
     // 5. Scores.
     if opts.scores {
-        if !(opts.min_answered > 0.0 && opts.min_answered <= 1.0) {
+        let share = opts.min_answered.unwrap_or_else(|| scale.share_answered());
+        if !(share > 0.0 && share <= 1.0) {
             return Err("the share of items that must be answered is between 0 and 1".into());
         }
-        let need = |n: usize| -> usize { ((opts.min_answered * n as f64) - 1e-9).ceil().max(1.0) as usize };
+        let need = |n: usize| -> usize { ((share * n as f64) - 1e-9).ceil().max(1.0) as usize };
         let scoring = scale.scoring.clone().unwrap_or_default();
         let mut sub_scores: Vec<String> = Vec::new();
         for (name, nums) in &sub_items {
@@ -716,6 +737,27 @@ mod tests {
     }
 
     #[test]
+    fn the_scale_can_name_its_columns_and_the_answers_a_score_needs() {
+        let d = ds();
+        let mut v: serde_json::Value = serde_json::from_str(SCALE).unwrap();
+        v["variableStem"] = "GCS_".into();
+        v["scoring"]["minAnswered"] = 2.into();
+        let s = parse(&v.to_string()).unwrap();
+        assert_eq!(stems(&s, &d)[0], "gcs");
+        assert_eq!(s.share_answered(), 2.0 / s.items.len() as f64);
+        let mapping: Vec<(u32, String)> = suggest(&s, &d, None).into_iter().filter_map(|m| m.var.map(|v| (m.number, v))).collect();
+        let needed = |o: &Options| plan(&s, &d, &mapping, o).unwrap().steps.iter().filter_map(|x| match &x.kind { StepKind::ScaleScore { items, min_answered, .. } => Some((items.len(), *min_answered)), _ => None }).collect::<Vec<_>>();
+        for (n, k) in needed(&Options::default()) {
+            assert_eq!(k, (n * 2).div_ceil(s.items.len()));
+        }
+        // The person's own choice wins.
+        assert!(needed(&Options { min_answered: Some(1.0), ..Options::default() }).iter().all(|(n, k)| n == k));
+        // A stem no column has changes nothing.
+        v["variableStem"] = "zz_".into();
+        assert_eq!(stems(&parse(&v.to_string()).unwrap(), &d), stems(&parse(SCALE).unwrap(), &d));
+    }
+
+    #[test]
     fn the_plan_labels_marks_reverses_and_scores() {
         let s = parse(SCALE).unwrap();
         let d = ds();
@@ -757,7 +799,7 @@ mod tests {
             k => panic!("{:?}", k),
         }
         // A share of items lowers the count needed.
-        let p = plan(&s, &d, &mapping, &Options { min_answered: 0.5, include_suggested: true, ..Options::default() }).unwrap();
+        let p = plan(&s, &d, &mapping, &Options { min_answered: Some(0.5), include_suggested: true, ..Options::default() }).unwrap();
         match &p.steps.last().unwrap().kind {
             StepKind::ScaleScore { items, min_answered, .. } => {
                 assert_eq!(*min_answered, 2);

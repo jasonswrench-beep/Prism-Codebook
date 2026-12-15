@@ -8,7 +8,7 @@ pub mod spss;
 pub mod stata;
 pub mod xlsx;
 
-use prismcodebook_core::table::{ImportSpec, RawTable, SourceFormat};
+use prismcodebook_core::table::{HeaderRows, ImportSpec, RawTable, SourceFormat};
 use std::path::Path;
 
 /// Settings a reader needs, apart from the column choices.
@@ -18,11 +18,13 @@ pub struct ReadOptions {
     pub encoding: Option<String>,
     pub sheet: Option<String>,
     pub header_row: Option<usize>,
+    /// The rows under the names that are not data (CSV); see [`ImportSpec::header_rows`].
+    pub header_rows: Option<HeaderRows>,
 }
 
 impl ReadOptions {
     pub fn from_spec(spec: &ImportSpec) -> Self {
-        ReadOptions { delimiter: spec.delimiter, encoding: spec.encoding.clone(), sheet: spec.sheet.clone(), header_row: Some(spec.header_row) }
+        ReadOptions { delimiter: spec.delimiter, encoding: spec.encoding.clone(), sheet: spec.sheet.clone(), header_row: Some(spec.header_row), header_rows: spec.header_rows }
     }
 }
 
@@ -70,7 +72,7 @@ pub fn read(path: &Path, format: SourceFormat, opts: &ReadOptions) -> Result<Rea
     match format {
         SourceFormat::Csv => {
             let bytes = std::fs::read(path).map_err(|e| format!("the file could not be read: {}", e))?;
-            let o = csv::CsvOptions { delimiter: opts.delimiter, encoding: opts.encoding.clone(), header_row: opts.header_row.unwrap_or(1), multi_header: true };
+            let o = csv::CsvOptions { delimiter: opts.delimiter, encoding: opts.encoding.clone(), header_row: opts.header_row.unwrap_or(1), header_rows: opts.header_rows };
             let r = csv::read_bytes(&bytes, &o)?;
             Ok(Read { table: r.table, format, delimiter: Some(r.delimiter), encoding: Some(r.encoding), sheet: None, sheets: vec![], multi_header: r.multi_header })
         }

@@ -436,16 +436,41 @@ fn words(s: &str) -> Vec<String> {
     s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
 }
 
-/// Why a variable looks like a quasi-identifier, if it does.
-pub fn quasi_reason(c: &Column) -> Option<String> {
+/// Whether a variable is an answer to a scale's item, or a score made from such answers: it is in a scale, reverse
+/// coded, or one of three or more variables named alike (`tb_1`, `tb_2`) that share the same response labels. The wording of
+/// such an item ("I feel at home on this team") says what was asked, not who answered.
+fn is_scale_answer(ds: &Dataset, c: &Column) -> bool {
     let v = &c.var;
-    if v.role == Role::Identifier {
+    if v.var_type != VarType::Numeric {
+        return false;
+    }
+    if !v.scale.scales.is_empty() || v.scale.reversed {
+        return true;
+    }
+    let stem = |n: &str| {
+        let s = n.trim_end_matches(|ch: char| ch.is_ascii_digit());
+        (s.len() < n.len() && !s.is_empty()).then(|| s.to_lowercase())
+    };
+    let Some(mine) = stem(&v.name) else { return false };
+    v.value_labels.len() >= 3 && ds.columns.iter().filter(|o| o.var.value_labels == v.value_labels && stem(&o.var.name).as_ref() == Some(&mine)).count() >= 3
+}
+
+/// Why a variable looks like a quasi-identifier, if it does.
+pub fn quasi_reason(ds: &Dataset, c: &Column) -> Option<String> {
+    let v = &c.var;
+    if v.role == Role::Identifier || is_scale_answer(ds, c) {
         return None;
     }
     if v.var_type == VarType::Date || looks_like_dates(c) {
         return Some("it holds dates".into());
     }
-    let ws: Vec<String> = words(&v.name).into_iter().chain(words(&v.label)).collect();
+    // A line in the same grid as a scale's items (an attention check) has the grid's question before " - ", which says
+    // nothing about this line; only its own words count.
+    let label = match v.label.split_once(" - ") {
+        Some((grid, own)) if ds.columns.iter().any(|o| o.var.label.split_once(" - ").is_some_and(|(g, _)| g == grid) && is_scale_answer(ds, o)) => own,
+        _ => v.label.as_str(),
+    };
+    let ws: Vec<String> = words(&v.name).into_iter().chain(words(label)).collect();
     for q in QUASI_WORDS {
         // "age" should match "age" and "age_years" but not "page" or "usage".
         if ws.iter().any(|w| w == q || (q.len() > 3 && w.starts_with(q)) || (w.starts_with(q) && w[q.len()..].chars().all(|c| c.is_ascii_digit()))) {
@@ -538,7 +563,7 @@ pub fn suggest(ds: &Dataset) -> Vec<Suggestion> {
             let f = mine.iter().find(|f| f.kind != IdKind::ColumnName).or_else(|| mine.first());
             // A finding from the column's name alone says what the name suggests.
             let kind = f.map(|f| if f.kind == IdKind::ColumnName { identify::name_hint(&v.name).or_else(|| identify::name_hint(&v.original_name)).map(|h| h.0).unwrap_or(f.kind) } else { f.kind });
-            let quasi = quasi_reason(c);
+            let quasi = quasi_reason(ds, c);
             let dates = v.var_type == VarType::Date || looks_like_dates(c);
             let (mask, reason) = if v.role == Role::Identifier {
                 (Mask::Pseudonymize, "It identifies respondents.".to_string())
@@ -601,8 +626,11 @@ pub struct Disclosure {
     pub k: usize,
     pub direct: Vec<DirectId>,
     pub quasi: Vec<QuasiVar>,
-    /// Distinct combinations of the quasi-identifiers.
+    /// Distinct combinations of the quasi-identifiers. A missing value counts as a value of its own.
     pub classes: usize,
+    /// How many of those combinations hold a missing value (a blank or a declared missing code).
+    #[serde(default)]
+    pub classes_missing: usize,
     /// The fewest rows sharing one combination.
     pub smallest: usize,
     /// Rows whose combination no other row has.
@@ -628,10 +656,10 @@ pub fn disclosure(ds: &Dataset, quasi: Option<&[String]>, k: usize) -> Disclosur
         }
     }
     for f in &findings {
-        if matches!(f.kind, IdKind::ColumnName) && ds.col(&f.var).is_some_and(|c| quasi_reason(c).is_some()) {
+        if matches!(f.kind, IdKind::ColumnName) && ds.col(&f.var).is_some_and(|c| quasi_reason(ds, c).is_some()) {
             continue;
         }
-        if matches!(f.kind, IdKind::Postcode | IdKind::DateOfBirth) && ds.col(&f.var).is_some_and(|c| quasi_reason(c).is_some()) {
+        if matches!(f.kind, IdKind::Postcode | IdKind::DateOfBirth) && ds.col(&f.var).is_some_and(|c| quasi_reason(ds, c).is_some()) {
             continue;
         }
         if ds.col(&f.var).is_some_and(|c| is_open_text(c)) {
@@ -641,7 +669,7 @@ pub fn disclosure(ds: &Dataset, quasi: Option<&[String]>, k: usize) -> Disclosur
     }
     let chosen: Vec<&Column> = match quasi {
         Some(ids) => ds.columns.iter().filter(|c| ids.contains(&c.var.id)).collect(),
-        None => ds.columns.iter().filter(|c| quasi_reason(c).is_some()).collect(),
+        None => ds.columns.iter().filter(|c| quasi_reason(ds, c).is_some()).collect(),
     };
     let n = ds.n_rows();
     let key = |c: &Column, r: usize| -> String {
@@ -663,16 +691,21 @@ pub fn disclosure(ds: &Dataset, quasi: Option<&[String]>, k: usize) -> Disclosur
         quasi_vars.push(QuasiVar {
             id: c.var.id.clone(),
             name: c.var.name.clone(),
-            why: quasi_reason(c).unwrap_or_else(|| "chosen by the person".into()),
+            why: quasi_reason(ds, c).unwrap_or_else(|| "chosen by the person".into()),
             distinct: counts.len(),
             rare,
             rare_total,
         });
     }
     let mut classes: HashMap<Vec<String>, usize> = HashMap::new();
+    let mut with_missing: std::collections::HashSet<Vec<String>> = Default::default();
     if !chosen.is_empty() {
         for r in 0..n {
-            *classes.entry(chosen.iter().map(|c| key(c, r)).collect()).or_default() += 1;
+            let k: Vec<String> = chosen.iter().map(|c| key(c, r)).collect();
+            if chosen.iter().any(|c| c.kind(r) != CellKind::Valid) {
+                with_missing.insert(k.clone());
+            }
+            *classes.entry(k).or_default() += 1;
         }
     }
     let smallest = classes.values().copied().min().unwrap_or(0);
@@ -688,13 +721,27 @@ pub fn disclosure(ds: &Dataset, quasi: Option<&[String]>, k: usize) -> Disclosur
             findings: findings.iter().filter(|f| f.var == c.var.id).map(identify::describe).collect(),
         })
         .collect();
-    Disclosure { rows: n, k, direct, quasi: quasi_vars, classes: classes.len(), smallest, unique_rows, rows_below_k, open_text, rules: Vec::new() }
+    Disclosure { rows: n, k, direct, quasi: quasi_vars, classes: classes.len(), classes_missing: with_missing.len(), smallest, unique_rows, rows_below_k, open_text, rules: Vec::new() }
 }
 
 pub const NOT_CERTIFIED: &str = "This report lists what a person should review before data are shared. It is made by searching for common patterns and counting combinations of values; it does not certify that the data are de-identified, and it cannot see information outside this file that could be linked to it.";
 
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", n, if n == 1 { one } else { many })
+}
+
+/// Says how many of the combinations hold a missing value, or nothing when none does.
+fn missing_note(d: &Disclosure) -> String {
+    if d.classes_missing == 0 {
+        return String::new();
+    }
+    format!(
+        " A missing value counts as a value of its own: {} of the {} {} at least one, so a count of complete rows only gives {}.",
+        d.classes_missing,
+        plural(d.classes, "combination", "combinations"),
+        if d.classes_missing == 1 { "holds" } else { "hold" },
+        d.classes - d.classes_missing
+    )
 }
 
 /// The disclosure report as Markdown.
@@ -716,7 +763,7 @@ pub fn disclosure_md(d: &Disclosure, title: &str) -> String {
     } else {
         let _ = writeln!(
             s,
-            "Checked together: {}. Across {}, they form {}. The smallest group has {}; {} {} a combination no other row has, and {} {} in groups of fewer than {}.\n",
+            "Checked together: {}. Across {}, they form {}. The smallest group has {}; {} {} a combination no other row has, and {} {} in groups of fewer than {}.{}\n",
             d.quasi.iter().map(|q| format!("`{}`", q.name)).collect::<Vec<_>>().join(", "),
             plural(d.rows, "row", "rows"),
             plural(d.classes, "combination", "combinations"),
@@ -725,7 +772,8 @@ pub fn disclosure_md(d: &Disclosure, title: &str) -> String {
             if d.unique_rows == 1 { "has" } else { "have" },
             plural(d.rows_below_k, "row", "rows"),
             if d.rows_below_k == 1 { "is" } else { "are" },
-            d.k
+            d.k,
+            missing_note(d)
         );
         let _ = writeln!(s, "| Variable | Why | Distinct values | Values held by fewer than {} rows |\n|---|---|---|---|", d.k);
         for q in &d.quasi {
@@ -782,7 +830,7 @@ pub fn disclosure_html(d: &Disclosure, title: &str) -> String {
     } else {
         let _ = writeln!(
             b,
-            "<p>Across {}, the quasi-identifiers form {}. The smallest group has {}; {} {} a combination no other row has, and {} {} in groups of fewer than {}.</p>",
+            "<p>Across {}, the quasi-identifiers form {}. The smallest group has {}; {} {} a combination no other row has, and {} {} in groups of fewer than {}.{}</p>",
             plural(d.rows, "row", "rows"),
             plural(d.classes, "combination", "combinations"),
             plural(d.smallest, "row", "rows"),
@@ -790,7 +838,8 @@ pub fn disclosure_html(d: &Disclosure, title: &str) -> String {
             if d.unique_rows == 1 { "has" } else { "have" },
             plural(d.rows_below_k, "row", "rows"),
             if d.rows_below_k == 1 { "is" } else { "are" },
-            d.k
+            d.k,
+            missing_note(d)
         );
         let _ = writeln!(b, "<table>\n<caption>Quasi-identifiers checked together</caption>\n<thead><tr><th scope=\"col\">Variable</th><th scope=\"col\">Why</th><th scope=\"col\">Distinct values</th><th scope=\"col\">Values held by fewer than {} rows</th></tr></thead>\n<tbody>", d.k);
         for q in &d.quasi {
@@ -988,7 +1037,7 @@ mod tests {
         assert_eq!(shown(&out.by_name("dob").unwrap()), shown_vals(&[1987.0, 1990.0, f64::NAN, 1955.0]));
         // Shortened to the month, they are still dates for the disclosure review of the copy.
         let (out, _, _) = apply(&d, &ShareSpec { masks: vec![VarMask { var: "v2".into(), mask: Mask::DateTo { unit: DateUnit::Month } }], shuffle_rows: false }, b"k").unwrap();
-        assert_eq!(quasi_reason(out.by_name("StartDate").unwrap()).as_deref(), Some("it holds dates"));
+        assert_eq!(quasi_reason(&out, out.by_name("StartDate").unwrap()).as_deref(), Some("it holds dates"));
     }
 
     #[test]
@@ -1048,6 +1097,50 @@ mod tests {
         assert_eq!(vals, vec![20.0, 25.0, 35.0, 90.0, 99.0]);
         assert_eq!(out.rows, (1..=6).collect::<Vec<_>>());
         assert!(apply(&d, &ShareSpec { masks: vec![VarMask { var: "v5".into(), mask: Mask::Round { to: 5.0 } }], shuffle_rows: false }, b"k").is_err());
+    }
+
+    #[test]
+    fn answers_to_a_scale_are_not_quasi_identifiers() {
+        let item = |id: &str, name: &str, label: &str, labels: usize| {
+            let mut v = Variable::new(id, name, VarType::Numeric, Origin::Source);
+            v.label = label.into();
+            v.value_labels = (1..=labels).map(|x| ValueLabel { value: Scalar::Num(x as f64), label: format!("Point {}", x) }).collect();
+            Column { var: v, data: ColumnData::Num(vec![1.0, 2.0]), sys_reasons: Default::default() }
+        };
+        let mut d = Dataset {
+            columns: vec![
+                item("v1", "tb_1", "I feel at home on this team.", 5),
+                item("v2", "tb_2", "I often think of changing my job.", 5),
+                item("v3", "tb_3", "I trust my team.", 5),
+                item("v4", "team_belonging", "Team belonging", 0),
+                item("v5", "age_1", "Age of the first child", 0),
+                item("v6", "q_1", "What is your age?", 4),
+                item("v7", "q_2", "Where is your school?", 3),
+            ],
+            rows: vec![1, 2],
+            ..Default::default()
+        };
+        let quasi = |d: &Dataset| suggest(d).into_iter().filter(|s| s.quasi).map(|s| s.name).collect::<Vec<_>>();
+        // The items are recognized by their shared names and labels, and the score once it is in a scale.
+        assert_eq!(quasi(&d), vec!["team_belonging", "age_1", "q_1", "q_2"]);
+        d.columns[3].var.scale.scales = vec!["team_belonging".into()];
+        assert_eq!(quasi(&d), vec!["age_1", "q_1", "q_2"]);
+        // An attention check in the items' grid is judged by its own words, not the grid's question.
+        d.columns[0].var.label = "Your team - I feel at home.".into();
+        d.columns[5].var.label = "Your team - Choose Disagree for this line.".into();
+        assert_eq!(quasi(&d), vec!["age_1", "q_2"]);
+    }
+
+    #[test]
+    fn combinations_with_a_missing_value_are_counted_and_named() {
+        let mut v = Variable::new("v1", "role", VarType::Numeric, Origin::Source);
+        v.missing.codes = vec![MissingCode { value: Scalar::Num(99.0), meaning: None }];
+        let d = Dataset { columns: vec![Column { var: v, data: ColumnData::Num(vec![1.0, 1.0, 2.0, 99.0, f64::NAN]), sys_reasons: Default::default() }], rows: vec![1, 2, 3, 4, 5], ..Default::default() };
+        let r = disclosure(&d, Some(&["v1".to_string()]), 2);
+        assert_eq!((r.classes, r.classes_missing), (4, 2));
+        for text in [disclosure_md(&r, "t"), disclosure_html(&r, "t")] {
+            assert!(text.contains("2 of the 4 combinations hold at least one, so a count of complete rows only gives 2."), "{}", text);
+        }
     }
 
     #[test]

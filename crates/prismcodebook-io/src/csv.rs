@@ -1,7 +1,7 @@
 //! CSV and delimited text: encoding and delimiter detection, a quoted-field parser, and the multi-header survey layout
 //! (a row of names, a row of question text, and a row of import IDs before the data).
 
-use prismcodebook_core::table::{RawColumn, RawTable};
+use prismcodebook_core::table::{HeaderRows, RawColumn, RawTable};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CsvOptions {
@@ -11,13 +11,14 @@ pub struct CsvOptions {
     pub encoding: Option<String>,
     /// The row holding the names, counted from 1.
     pub header_row: usize,
-    /// Recognize the multi-header survey layout (on by default).
-    pub multi_header: bool,
+    /// Which rows under the names are not data. `None` recognizes only the layout with a row of import IDs, as recipes
+    /// made before the choice existed expect.
+    pub header_rows: Option<HeaderRows>,
 }
 
 impl Default for CsvOptions {
     fn default() -> Self {
-        CsvOptions { delimiter: None, encoding: None, header_row: 1, multi_header: true }
+        CsvOptions { delimiter: None, encoding: None, header_row: 1, header_rows: None }
     }
 }
 
@@ -131,6 +132,33 @@ fn is_import_id_row(row: &[String]) -> bool {
     !filled.is_empty() && filled.iter().filter(|c| c.trim_start().starts_with("{\"ImportId\"") || c.trim_start().starts_with("{'ImportId'")).count() * 2 > filled.len()
 }
 
+/// Whether the first of `rows` (the rows under the names) is question text and not an answer: it fills nearly every
+/// column with different words, over at least two columns whose other values are all numbers or dates.
+fn is_question_row(rows: &[Vec<String>], ncols: usize) -> bool {
+    if rows.len() < 3 {
+        return false;
+    }
+    let cell = |r: usize, c: usize| rows[r].get(c).map(|s| s.trim()).unwrap_or("");
+    let filled: Vec<&str> = (0..ncols).map(|c| cell(0, c)).filter(|s| !s.is_empty()).collect();
+    if filled.len() * 10 < ncols * 8 || !filled.iter().any(|s| s.contains(' ')) {
+        return false;
+    }
+    let distinct: std::collections::HashSet<&str> = filled.iter().copied().collect();
+    if distinct.len() * 10 < filled.len() * 8 {
+        return false;
+    }
+    let wordless = |s: &str| !s.chars().any(|ch| ch.is_alphabetic());
+    let (mut numeric, mut worded) = (0, 0);
+    for c in 0..ncols {
+        let mut vals = (1..rows.len().min(500)).map(|r| cell(r, c)).filter(|s| !s.is_empty()).peekable();
+        if vals.peek().is_some() && vals.all(wordless) {
+            numeric += 1;
+            worded += !wordless(cell(0, c)) as usize;
+        }
+    }
+    numeric >= 2 && worded * 10 >= numeric * 8
+}
+
 /// Reads CSV bytes into a raw table of text columns.
 pub fn read_bytes(bytes: &[u8], opts: &CsvOptions) -> Result<CsvRead, String> {
     let (text, encoding) = decode(bytes, opts.encoding.as_deref())?;
@@ -150,13 +178,28 @@ pub fn read_bytes(bytes: &[u8], opts: &CsvOptions) -> Result<CsvRead, String> {
     let header = rows[opts.header_row - 1].clone();
     let mut data_start = opts.header_row;
     let mut labels: Vec<String> = vec![String::new(); header.len()];
-    let mut multi = false;
-    if opts.multi_header && rows.len() > opts.header_row + 1 && is_import_id_row(&rows[opts.header_row + 1]) {
-        multi = true;
+    let has_ids = rows.len() > opts.header_row + 1 && is_import_id_row(&rows[opts.header_row + 1]);
+    let extra = match opts.header_rows {
+        Some(HeaderRows::Names) => 0,
+        Some(HeaderRows::NamesLabels) => 1,
+        Some(HeaderRows::NamesLabelsIds) => 2,
+        Some(HeaderRows::Detect) if !has_ids && is_question_row(&rows[opts.header_row..], header.len()) => 1,
+        None | Some(HeaderRows::Detect) => 2 * has_ids as usize,
+    };
+    let multi = extra > 0;
+    if multi {
+        if rows.len() < opts.header_row + extra {
+            return Err(format!("the file has {} rows, too few for the {} rows said to be above the data", rows.len(), opts.header_row + extra));
+        }
         labels = rows[opts.header_row].clone();
         labels.resize(header.len(), String::new());
-        data_start = opts.header_row + 2;
-        notes.push("Recognized the multi-header survey layout: the row of question text became variable labels, and it and the row of import IDs were removed from the data.".into());
+        data_start = opts.header_row + extra;
+        notes.push(match (extra, opts.header_rows) {
+            (2, None | Some(HeaderRows::Detect)) => "Recognized the multi-header survey layout: the row of question text became variable labels, and it and the row of import IDs were removed from the data.".into(),
+            (2, _) => "The row of question text became variable labels, and it and the row of import IDs were removed from the data.".into(),
+            (_, Some(HeaderRows::Detect)) => "The row under the names looks like question text, so it became variable labels and was removed from the data. If it is a row of answers, choose \"Names only\" and read the file again.".into(),
+            _ => "The row of question text became variable labels and was removed from the data.".into(),
+        });
     }
     let ncols = header.len();
     let data = rows.split_off(data_start.min(rows.len()));
@@ -193,7 +236,7 @@ pub fn read_bytes(bytes: &[u8], opts: &CsvOptions) -> Result<CsvRead, String> {
             c
         })
         .collect();
-    Ok(CsvRead { table: RawTable { columns, n_rows: n_data, notes, ..Default::default() }, delimiter, encoding, multi_header: multi })
+    Ok(CsvRead { table: RawTable { columns, n_rows: n_data, notes, header_extra: extra, ..Default::default() }, delimiter, encoding, multi_header: multi })
 }
 
 /// Makes names usable: blank names become `column_N`, repeats get `_2`, `_3`.
@@ -251,6 +294,22 @@ mod tests {
         assert_eq!(r.table.columns[1].label, "How satisfied are you?");
         assert_eq!(r.table.columns[2].label, "Age, in years");
         assert_eq!(r.table.columns[1].data.get(1), prismcodebook_core::CellRef::Sys);
+    }
+
+    #[test]
+    fn question_text_without_import_ids() {
+        let read = |src: &str, h| read_bytes(src.as_bytes(), &CsvOptions { header_rows: h, ..Default::default() }).unwrap();
+        let src = "id,q1,q2,city\nResponse ID,How satisfied are you?,\"Age, in years\",Where do you live?\nR_1,4,30,Leeds\nR_2,,41,York\n";
+        let r = read(src, Some(HeaderRows::Detect));
+        assert_eq!((r.table.n_rows, r.table.header_extra, r.multi_header), (2, 1, true));
+        assert_eq!(r.table.columns[2].label, "Age, in years");
+        // Recipes from before the choice read the file as they always did, and the person can say otherwise.
+        assert_eq!(read(src, None).table.n_rows, 3);
+        assert_eq!(read(src, Some(HeaderRows::Names)).table.n_rows, 3);
+        // An ordinary file, and one whose first answer is a missing word, keep every row.
+        assert_eq!(read("id,q1,q2\nR_1,4,30\nR_2,3,41\nR_3,2,22\n", Some(HeaderRows::Detect)).table.n_rows, 3);
+        assert_eq!(read("id,q1,q2\nno one,NA,NA\nR_2,3,41\nR_3,2,22\n", Some(HeaderRows::Detect)).table.n_rows, 3);
+        assert_eq!(read("a,b\nA,B\nid1,id2\n1,2\n", Some(HeaderRows::NamesLabelsIds)).table.n_rows, 1);
     }
 
     #[test]

@@ -109,6 +109,16 @@ Choices made in the build that the specification left open, with the reason. Any
 
 73. **Shortcuts after an update (Jason, 2026-12-12: fix it in the hub and in the installers; 0.1.2).** Prism Hub installed 0.1.1 as an update (`/P /UPDATE`) because it found the program in its folder, and Tauri's installer makes no shortcuts on an update, so 0.1.1 came without a Start menu entry or a desktop icon. The hub now sends `/UPDATE` only for a program Windows lists as installed. The installer (`app/src-tauri/installer-hooks.nsh`) also makes both shortcuts after an update when neither exists, with Tauri's own functions, as a first installation does. A shortcut the person removed while the other remains is not put back, and `/NS` still means none. The same block goes into each of the suite's Tauri installers.
 
+74. **Fixes the research book asked for (Jason's suite fix list, 2026-12).**
+    - Answers to a scale are not suggested as quasi-identifiers because of their wording ("I feel at home on this team"). An answer is a numeric variable in a scale, a reverse-coded one, or one of three or more named alike with the same response labels. Another line of the same grid is judged by its own words, not the grid's question.
+    - The disclosure review still counts a missing value as a value of its own, and now says how many combinations hold one and what a count of complete rows gives.
+    - Filtering stays two recorded steps, flag then exclude, as the specification asks. Every flag form can add the second step straight after the first.
+    - **Write a note** is a step that replaces a variable's notes. It changes no value.
+    - The rows above a CSV file's data can be chosen (names; names and question text; names, question text and import IDs) or found. Question text is found without import IDs when the row under the names fills nearly every column with different words over at least two columns of numbers. The choice is kept in the recipe (`headerRows`); a recipe without it reads files as before.
+    - Variable IDs, notes and explanations are no longer listed as lost in SPSS and Stata files: the dictionary written beside the file keeps them, and a warning shown every time is not read when it matters.
+    - Previews and the fast-completion cutoff show at most 4 decimals. The data keep every digit.
+    - A scale file's `variableStem` picks the items' columns first, and its `scoring.minAnswered` sets the share of items a score needs, until the person changes it.
+
 ## Questions for Jason
 
 - **Repository and institution rules for the disclosure review** (Jason, 2026-12-08: not yet; there is not enough to go on). The review stays general and applies no repository or institution rules. When a specific repository, journal or ethics board asks for its own checks, bring their written rules and they can be added as a named target.

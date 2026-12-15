@@ -158,6 +158,7 @@ export interface ImportPreview {
   sheet?: string | null;
   sheets: string[];
   multiHeader: boolean;
+  headerRows?: string | null;
   rows: number;
   notes: string[];
   columns: ColumnGuess[];

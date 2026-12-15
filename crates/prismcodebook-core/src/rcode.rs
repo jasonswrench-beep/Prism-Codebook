@@ -290,8 +290,16 @@ pub fn r_script(recipe: &Recipe, raw: &RawTable, source_file: &str, created: &st
             ));
             o.push(format!("header_row <- {}", spec.header_row));
             o.push("first <- header_row + 1".into());
-            o.push("# A survey export with a question-text row and an import-ID row under the names: skip both.".into());
-            o.push("if (nrow(lines) >= header_row + 2 && grepl('^\\\\{\"ImportId', lines[header_row + 2, 1])) first <- header_row + 3".into());
+            use crate::table::HeaderRows;
+            match (spec.header_rows, raw.header_extra) {
+                (Some(HeaderRows::Names), _) => {}
+                (Some(HeaderRows::NamesLabelsIds), _) => o.push("first <- header_row + 3  # skip the question text and the import IDs under the names".into()),
+                (_, 1) => o.push("first <- header_row + 2  # skip the question text under the names".into()),
+                _ => {
+                    o.push("# A survey export with a question-text row and an import-ID row under the names: skip both.".into());
+                    o.push("if (nrow(lines) >= header_row + 2 && grepl('^\\\\{\"ImportId', lines[header_row + 2, 1])) first <- header_row + 3".into());
+                }
+            }
             o.push("raw <- lines[seq.int(first, length.out = max(0, nrow(lines) - first + 1)), , drop = FALSE]".into());
             o.push("colnames(raw) <- as.character(lines[header_row, ])".into());
         }
@@ -392,7 +400,7 @@ pub fn r_script(recipe: &Recipe, raw: &RawTable, source_file: &str, created: &st
                 }
             }
             StepKind::Rename { var, name } => o.push(format!("pc_name[{}] <- {}", q(var), q(name.trim()))),
-            StepKind::Relabel { .. } | StepKind::SetValueLabels { .. } | StepKind::SetLevel { .. } | StepKind::SetScale { .. } | StepKind::MarkSkipped { .. } => {
+            StepKind::Relabel { .. } | StepKind::SetNote { .. } | StepKind::SetValueLabels { .. } | StepKind::SetLevel { .. } | StepKind::SetScale { .. } | StepKind::MarkSkipped { .. } => {
                 o.push("# Documentation only: the values do not change.".into());
             }
             StepKind::ToNumeric { var, .. } => {

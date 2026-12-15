@@ -303,6 +303,14 @@ function VarPanel({ v, state }: { v: Variable; state: State }) {
         <dt>Origin</dt>
         <dd>{v.origin.kind === 'source' ? 'source file' : `step ${v.origin.step}`}</dd>
       </dl>
+      {v.notes.length > 0 && (
+        <>
+          <h3>Notes</h3>
+          {v.notes.map((n, i) => (
+            <p key={i}>{n}</p>
+          ))}
+        </>
+      )}
       {v.explanation.length > 0 && (
         <>
           <h3>What was done</h3>

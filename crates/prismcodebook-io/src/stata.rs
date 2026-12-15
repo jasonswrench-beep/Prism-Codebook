@@ -1170,9 +1170,6 @@ fn plan(ds: &Dataset, data_label: &str, timestamp: &str) -> (Plan, Vec<String>, 
         label = chars_prefix(&label, 80);
         losses.push("The dataset label was cut to 80 characters.".into());
     }
-    if !ds.columns.is_empty() {
-        losses.push("Measurement levels, notes and the plain-language explanations are not part of the Stata format; the sidecar dictionary keeps them.".into());
-    }
     (Plan { vars, label, timestamp: timestamp.to_string() }, losses, renamed)
 }
 
@@ -1645,9 +1642,10 @@ mod tests {
         ds.columns[0].var.label = "y".repeat(90);
         let out = write(&ds, "", "");
         let t = out.losses.join("\n");
-        for want in ["missing range -9 to -1", "the label for 2.5", "\"NA\" will be ordinary text", "cannot label text values", "`RespondentID`: the label was cut to 80 characters", "Measurement levels"] {
+        for want in ["missing range -9 to -1", "the label for 2.5", "\"NA\" will be ordinary text", "cannot label text values", "`RespondentID`: the label was cut to 80 characters"] {
             assert!(t.contains(want), "missing {:?} in {}", want, t);
         }
+        assert!(!t.contains("dictionary"), "what the dictionary beside the file keeps is not a loss: {}", t);
         let raw = read_bytes(&out.bytes).unwrap();
         assert_eq!(by(&raw, "RespondentID").label, "y".repeat(80));
         assert_eq!(by(&raw, "income").missing.range, None);

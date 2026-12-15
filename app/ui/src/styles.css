@@ -702,6 +702,7 @@ li.res-failed {
   border-radius: 6px;
   padding: 0.6rem 0.9rem;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+  overflow-wrap: anywhere;
 }
 .toast.error {
   border-color: var(--error);

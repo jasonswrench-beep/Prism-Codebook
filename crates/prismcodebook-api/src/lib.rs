@@ -1,8 +1,8 @@
 //! The command layer. The window calls `Api::call(cmd, args)` with JSON and gets JSON back; the tests and the command
 //! line call the same function, so what ships is what was tested. See docs/API.md for each command.
 //!
-//!   import.preview { path, delimiter?, encoding?, sheet?, headerRow? }      -> ImportPreview
-//!   project.create { folder, name, path, delimiter?, encoding?, sheet?, headerRow?, columns? } -> State
+//!   import.preview { path, delimiter?, encoding?, sheet?, headerRow?, headerRows? } -> ImportPreview
+//!   project.create { folder, name, path, delimiter?, encoding?, sheet?, headerRow?, headerRows?, columns? } -> State
 //!   project.open { folder }                                                 -> State
 //!   project.close                                                           -> null
 //!   project.state                                                           -> State
@@ -165,6 +165,7 @@ fn read_opts(a: &Value) -> ReadOptions {
         encoding: opt_s(a, "encoding"),
         sheet: opt_s(a, "sheet"),
         header_row: a.get("headerRow").and_then(|v| v.as_u64()).map(|v| v as usize),
+        header_rows: Some(a.get("headerRows").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or(table::HeaderRows::Detect)),
     }
 }
 
@@ -491,6 +492,7 @@ impl Api {
             "subscales": subscales,
             "items": matches,
             "stems": stems,
+            "shareAnswered": scale.share_answered(),
             "plan": plan,
         }))
     }
@@ -788,7 +790,7 @@ impl Api {
         let (copy, record, links) = share::apply(ds, &spec, &key).map_err(|e| ApiError::new("share", e))?;
         let quasi: Vec<String> = match a.get("quasi").and_then(|q| q.as_array()) {
             Some(q) => q.iter().filter_map(|x| x.as_str().map(String::from)).filter(|id| copy.col(id).is_some()).collect(),
-            None => copy.columns.iter().filter(|c| share::quasi_reason(c).is_some()).map(|c| c.var.id.clone()).collect(),
+            None => copy.columns.iter().filter(|c| share::quasi_reason(&copy, c).is_some()).map(|c| c.var.id.clone()).collect(),
         };
         Ok((copy, record, links, quasi, k))
     }
@@ -883,7 +885,8 @@ impl Api {
     fn import_preview(&self, a: &Value) -> R<Value> {
         let path = PathBuf::from(s_arg(a, "path")?);
         let format = io::detect_format(&path)?;
-        let read = io::read(&path, format, &read_opts(a))?;
+        let opts = read_opts(a);
+        let read = io::read(&path, format, &opts)?;
         let guesses = table::guess_columns(&read.table);
         let n = read.table.n_rows.min(20);
         let sample: Vec<Vec<String>> = (0..n).map(|r| read.table.columns.iter().map(|c| cell_text(c.data.get(r))).collect()).collect();
@@ -906,6 +909,7 @@ impl Api {
             "sheet": read.sheet,
             "sheets": read.sheets,
             "multiHeader": read.multi_header,
+            "headerRows": opts.header_rows,
             "rows": read.table.n_rows,
             "notes": read.table.notes,
             "columns": cols,
@@ -935,6 +939,9 @@ impl Api {
         spec.encoding = read.encoding.clone();
         spec.sheet = read.sheet.clone();
         spec.header_row = opts.header_row.unwrap_or(1);
+        if matches!(format, SourceFormat::Csv) {
+            spec.header_rows = opts.header_rows;
+        }
         if let Some(cs) = a.get("columns") {
             let choices: Vec<ColumnChoice> = serde_json::from_value(cs.clone()).map_err(|e| ApiError::new("args", format!("the column choices could not be read: {}", e)))?;
             apply_choices(&mut spec, &choices)?;
@@ -1338,7 +1345,7 @@ impl Api {
         };
         let format = io::detect_format(&path)?;
         // The new wave is read with the recipe's header row and sheet; delimiter and encoding are detected again.
-        let opts = ReadOptions { delimiter: None, encoding: None, sheet: recipe.import.sheet.clone(), header_row: Some(recipe.import.header_row) };
+        let opts = ReadOptions { delimiter: None, encoding: None, sheet: recipe.import.sheet.clone(), header_row: Some(recipe.import.header_row), header_rows: recipe.import.header_rows };
         let mut read = io::read(&path, format, &opts).or_else(|e| if opts.sheet.is_some() { io::read(&path, format, &ReadOptions { sheet: None, ..opts.clone() }) } else { Err(e) })?;
         // A new wave merges the same files the project holds.
         if from_project {

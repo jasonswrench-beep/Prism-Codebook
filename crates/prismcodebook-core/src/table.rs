@@ -52,6 +52,8 @@ pub struct RawTable {
     pub columns: Vec<RawColumn>,
     pub n_rows: usize,
     pub notes: Vec<String>,
+    /// Rows under the names that were not data (question text, import IDs).
+    pub header_extra: usize,
     /// Other files the recipe's steps read (files to merge), attached by the caller.
     pub lookups: Lookups,
 }
@@ -86,6 +88,19 @@ pub struct SourceVar {
     pub level: Option<Level>,
 }
 
+/// The rows at the top of a CSV file, from the one with the names down to the data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HeaderRows {
+    /// Found from the file: a row of import IDs, or a row of question text over columns of numbers.
+    Detect,
+    Names,
+    /// Names, then question text.
+    NamesLabels,
+    /// Names, question text, then import IDs.
+    NamesLabelsIds,
+}
+
 /// How a source file is read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,6 +115,10 @@ pub struct ImportSpec {
     /// The row that holds the column names, counted from 1 (CSV and Excel).
     #[serde(default = "one")]
     pub header_row: usize,
+    /// Which rows under the names are not data (CSV). Recipes from before this existed have none, and read a file the
+    /// way they always did: both rows are skipped when the second holds import IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_rows: Option<HeaderRows>,
     pub columns: Vec<SourceVar>,
 }
 
@@ -356,6 +375,7 @@ pub fn spec_from_guesses(format: SourceFormat, guesses: &[ColumnGuess]) -> Impor
         encoding: None,
         sheet: None,
         header_row: 1,
+        header_rows: None,
         columns: guesses
             .iter()
             .enumerate()
@@ -610,6 +630,7 @@ mod tests {
                 RawColumn::text("comment", vec![Some("ok".into()), None]),
             ],
             n_rows: 2,
+            header_extra: 0,
             notes: vec![],
             lookups: Default::default(),
         }

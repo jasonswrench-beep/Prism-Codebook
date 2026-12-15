@@ -33,6 +33,7 @@ interface Disclosure {
   direct: { name: string; what: string }[];
   quasi: { id: string; name: string; why: string; distinct: number; rare: [string, number][]; rareTotal: number }[];
   classes: number;
+  classesMissing: number;
   smallest: number;
   uniqueRows: number;
   rowsBelowK: number;
@@ -317,6 +318,8 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
                   Across {plural(d.rows, 'row', 'rows')}, {d.quasi.map((q) => q.name).join(', ')} form {plural(d.classes, 'combination', 'combinations')}. The smallest group has{' '}
                   {plural(d.smallest, 'row', 'rows')}; {plural(d.uniqueRows, 'row has', 'rows have')} a combination no other row has, and{' '}
                   {plural(d.rowsBelowK, 'row is', 'rows are')} in groups of fewer than {d.k}.
+                  {d.classesMissing > 0 &&
+                    ` A missing value counts as a value of its own: ${d.classesMissing} of the ${plural(d.classes, 'combination', 'combinations')} ${d.classesMissing === 1 ? 'holds' : 'hold'} at least one, so a count of complete rows only gives ${d.classes - d.classesMissing}.`}
                 </p>
                 <ul>
                   {d.quasi
@@ -386,6 +389,7 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
         </fieldset>
         {losses && (
           <div className="banner warn" role="alert">
+            <div>
             <p>These formats cannot hold everything in the copy:</p>
             <ul>
               {Object.entries(losses).flatMap(([f, ws]) => ws.map((w) => <li key={f + w}>{({ xlsx: 'Excel', spss: 'SPSS', stata: 'Stata', rds: 'R' } as Record<string, string>)[f] ?? f}: {w}</li>))}
@@ -398,11 +402,13 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
                 Cancel
               </button>
             </div>
+            </div>
           </div>
         )}
         {written && (
-          <p className="banner ok">
+          <div className="banner ok">
             <Icon name="status-ok" />
+            <p>
             Written to <span className="mono">{written.folder}</span>: the data, its dictionary, the masking record and the disclosure review.
             {written.linkFile && (
               <>
@@ -410,7 +416,8 @@ export function ShareView(props: { state: State; onMessage: (m: string) => void 
                 The list linking codes back to the original identifiers is in <span className="mono">{written.linkFile}</span>. Keep it private: it is not part of the copy.
               </>
             )}
-          </p>
+            </p>
+          </div>
         )}
       </section>
     </main>

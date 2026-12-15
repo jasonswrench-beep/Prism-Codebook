@@ -8,7 +8,7 @@ At most one project is open at a time. Commands that need one fail with code `pr
 
 | Command | Arguments | Returns |
 |---|---|---|
-| `import.preview` | `path` (CSV, Excel, SPSS or Stata); optional `sheet`, `headerRow`, `delimiter`, `encoding` | How the file was read, each column's guessed type, level and role with the reason, and the first values |
+| `import.preview` | `path` (CSV, Excel, SPSS or Stata); optional `sheet`, `headerRow`, `headerRows` (CSV: `detect`, the default, `names`, `namesLabels` or `namesLabelsIds`), `delimiter`, `encoding` | How the file was read, each column's guessed type, level and role with the reason, and the first values |
 | `project.create` | `folder` (new or empty), `path` (the data file), `spec` (the import settings as confirmed), optional `name` | The project state. The source is copied into `source/`, made read-only, and its SHA-256 recorded |
 | `project.open` | `folder` | The project state. The source's hash is checked first; a changed source stops with an error |
 | `project.close` | none | `{}` |
@@ -37,7 +37,7 @@ At most one project is open at a time. Commands that need one fail with code `pr
 | `step.remove` | `id` | The new state. A step that a later step needs (a variable it creates or a value it sets) cannot be removed: the recipe is run without it first, and if a later step would stop, the removal is refused with the reason |
 | `step.note` | `id`, `note` | The new state |
 
-Step kinds: `setMissing`, `markSkipped`, `rename`, `relabel`, `setValueLabels`, `setLevel`, `setScale`, `toNumeric`, `toText`, `recode`, `reverseCode`, `scaleScore`, `compute`, `standardize`, `flag`, `flagSpeed`, `flagStraightline`, `flagAttention`, `excludeFlagged`, `splitMultiple`, `stack`, `unstack`, `merge`. The fields of each are in `crates/prismcodebook-core/src/steps.rs`.
+Step kinds: `setMissing`, `markSkipped`, `rename`, `relabel`, `setValueLabels`, `setNote`, `setLevel`, `setScale`, `toNumeric`, `toText`, `recode`, `reverseCode`, `scaleScore`, `compute`, `standardize`, `flag`, `flagSpeed`, `flagStraightline`, `flagAttention`, `excludeFlagged`, `splitMultiple`, `stack`, `unstack`, `merge`. The fields of each are in `crates/prismcodebook-core/src/steps.rs`.
 
 A preview also returns `rowsAfter`, the number of rows after the step, which differs from before for `stack`, `unstack`, `excludeFlagged` and a `merge` that repeats rows.
 
@@ -55,7 +55,7 @@ A `merge` step is `{ file, fileName, keys: [{ var, column }], columns: [{ column
 
 | Command | Arguments | Returns |
 |---|---|---|
-| `scale.read` | `path` (a `.pscale` file), optional `stem` | The scale's title, response points, subscales and items, with a suggested column for each item (the numeric column whose label is the item's wording, otherwise the column named with a stem and the item number, such as `trust_2`), the stems that fit every item, and the plan for the suggested columns |
+| `scale.read` | `path` (a `.pscale` file), optional `stem` | The scale's title, response points, subscales and items, with a suggested column for each item (the numeric column whose label is the item's wording, otherwise the column named with a stem and the item number, such as `trust_2`), the stems that fit every item (the one the scale names first), the share of items a score needs (`shareAnswered`), and the plan for the suggested columns |
 | `scale.plan` | `path`, `mapping` (`[{ item, var }]`, var as a variable ID), optional `options` | The steps that would be added, each in plain language, and notes (items without a column, reversals only suggested in Prism Survey). Nothing is changed |
 | `recipe.adoptPlan` | `path` (another project's folder, its `project.json`, or a recipe file), optional `mapping` (`{ idThere: idHere }`) and `steps` (the other recipe's step IDs to use; all when absent) | `{ from, plan }`: each source variable of the other recipe with the variable it matches here (by original name, a confirmed alias, or the mapping) and whether a chosen step reads it; and each of its steps with its description and outcome: `added` (with its new ID), `notChosen`, `skippedThere`, `leftOut` (with the reason) or `stopped` (with the differences from what it expected). Nothing is changed |
 | `recipe.adopt` | the same as `recipe.adoptPlan` | Adds the steps whose outcome is `added`, as one new recipe version; each carries a note naming its step and the recipe it came from, followed by its own note. Refused when no chosen step can run. Returns `{ from, plan, state }` |
