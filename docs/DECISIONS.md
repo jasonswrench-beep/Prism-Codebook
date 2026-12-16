@@ -117,6 +117,7 @@ Choices made in the build that the specification left open, with the reason. Any
     - The rows above a CSV file's data can be chosen (names; names and question text; names, question text and import IDs) or found. Question text is found without import IDs when the row under the names fills nearly every column with different words over at least two columns of numbers. The choice is kept in the recipe (`headerRows`); a recipe without it reads files as before.
     - Variable IDs, notes and explanations are no longer listed as lost in SPSS and Stata files: the dictionary written beside the file keeps them, and a warning shown every time is not read when it matters.
     - Previews and the fast-completion cutoff show at most 4 decimals. The data keep every digit.
+    - A recipe that 0.1.2 or earlier would read differently is written as format 2, which those copies refuse in words ("update Prism Codebook to open it"): question text was found without import IDs, the rows above the data were chosen, or there is a **Write a note** step. Without this they would have counted the question text as a respondent. Every other recipe stays format 1.
     - A scale file's `variableStem` picks the items' columns first, and its `scoring.minAnswered` sets the share of items a score needs, until the person changes it.
 
 ## Questions for Jason

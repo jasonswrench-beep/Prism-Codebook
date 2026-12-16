@@ -24,6 +24,11 @@ Checks that the automatic tests do not cover, for Jason or a later session.
 - [x] The same script on the Windows installer 0.1.1, unsigned and then signed (2026-12-12): every check passed, and the signed program and uninstaller are signed and timestamped.
 - [ ] Install 0.1.1 over an installed 0.1.0 and check that it updates in place and keeps the project folders.
 - [ ] With 0.1.2 (decision 73): install it from Prism Hub over a copy that has no shortcuts, and check that the Start menu entry and the desktop icon appear; then remove only the desktop icon, install again with `/P /UPDATE`, and check that it stays removed. The hook was compiled into the 0.1.1 installer script on 2026-12-12 but not run.
+- [ ] With 0.2.0 (decision 74):
+  - Update an installed 0.1.2 to it and open the projects made there. They should look the same.
+  - Import a real export from a survey system that has question text under the names, with and without the row of import IDs, and check **Rows above the data** and the number of respondents.
+  - Link a scale saved by Prism Survey 1.2.0 that names its items' columns and says how many must be answered.
+  - Read the suggestions in the Share tab on a real questionnaire: are a scale's items left out, and is nothing that identifies a person missed?
 - [ ] Run the signed installer by hand, page by page, on a Windows computer that has never had the program or its build tools.
 
 ## Needs a Mac

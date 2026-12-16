@@ -366,6 +366,41 @@ fn question_text_without_import_ids_is_read_the_same_way_on_replay_and_in_r() {
     assert_eq!((p["rows"].as_u64(), p["headerRows"].as_str()), (Some(3), Some("names")));
 }
 
+#[test]
+fn a_recipe_an_earlier_copy_would_misread_says_it_is_newer() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str, text: &str| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, text).unwrap();
+        p.to_str().unwrap().to_string()
+    };
+    let plain = file("plain.csv", "id,q1,q2\nR_1,4,30\nR_2,3,41\n");
+    let worded = file("worded.csv", "id,q1,q2\nResponse ID,How satisfied are you?,\"Hours, per week\"\nR_3,4,10\nR_4,3,20\n");
+    let version = |name: &str| -> u64 { serde_json::from_str::<Value>(&std::fs::read_to_string(dir.path().join(name).join("recipe.json")).unwrap()).unwrap()["formatVersion"].as_u64().unwrap() };
+    let create = |api: &mut Api, name: &str, path: &str, rows: &str| call(api, "project.create", json!({ "folder": dir.path().join(name).to_str().unwrap(), "path": path, "headerRows": rows }));
+    let mut api = Api::new();
+    // An ordinary file and the old steps stay open to earlier copies.
+    let s = create(&mut api, "a", &plain, "detect");
+    call(&mut api, "step.apply", json!({ "step": { "type": "relabel", "var": var_id(&s, "q1"), "label": "Satisfaction" } }));
+    assert_eq!(version("a"), 1);
+    // A note does not, and undoing it gives the earlier recipe back.
+    call(&mut api, "step.apply", json!({ "step": { "type": "setNote", "var": var_id(&s, "q1"), "note": "Pilot wording." } }));
+    assert_eq!(version("a"), 2);
+    call(&mut api, "recipe.undo", json!({}));
+    assert_eq!(version("a"), 1);
+    // Nor does a file with question text, found in the first file or in a later wave, or rows the person chose.
+    let r = call(&mut api, "replay.start", json!({ "path": worded }));
+    assert_eq!((r["complete"].as_bool(), r["rows"].as_u64()), (Some(true), Some(2)));
+    call(&mut api, "replay.accept", json!({}));
+    assert_eq!(version("a"), 2);
+    create(&mut api, "b", &worded, "detect");
+    assert_eq!(version("b"), 2);
+    create(&mut api, "c", &plain, "names");
+    assert_eq!(version("c"), 2);
+    let s = call(&mut api, "project.open", json!({ "folder": dir.path().join("b").to_str().unwrap() }));
+    assert_eq!(s["rows"], 2);
+}
+
 fn api_preview(mut api: Api, path: &str) -> Value {
     call(&mut api, "import.preview", json!({ "path": path }))
 }

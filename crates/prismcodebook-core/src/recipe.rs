@@ -4,11 +4,13 @@
 
 use crate::model::*;
 use crate::steps::{self, Outcome, SchemaDiff, StepKind, VarExpect};
-use crate::table::{build_dataset, ImportReport, ImportSpec, RawTable};
+use crate::table::{build_dataset, HeaderRows, ImportReport, ImportSpec, RawTable};
 use serde::{Deserialize, Serialize};
 
 pub const RECIPE_FORMAT: &str = "prism-codebook-recipe";
-pub const RECIPE_FORMAT_VERSION: u32 = 1;
+/// The newest recipe format this version reads. A recipe is written as format 1 unless it holds something that 0.1.2 and
+/// earlier would refuse or read differently (see [`Recipe::to_json`]), so those copies open every recipe they can.
+pub const RECIPE_FORMAT_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "state")]
@@ -89,7 +91,7 @@ impl Recipe {
     pub fn new(import: ImportSpec, now: &str) -> Self {
         Recipe {
             format: RECIPE_FORMAT.into(),
-            format_version: RECIPE_FORMAT_VERSION,
+            format_version: 1,
             version: 1,
             created: now.into(),
             import,
@@ -111,8 +113,24 @@ impl Recipe {
         serde_json::from_value(v).map_err(|e| format!("the recipe could not be read: {}", e))
     }
 
+    /// The recipe as it is stored. It is format 2 when a file of it had question text under the names without import IDs
+    /// (see [`Recipe::read_with`]), when the rows above the data were chosen, or when it has a note step: an earlier copy
+    /// would count the question text as a respondent, or not know the step, so it must say it is too old instead.
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("a recipe always serializes") + "\n"
+        let chosen = !matches!(self.import.header_rows, None | Some(HeaderRows::Detect));
+        let newer = chosen || self.steps.iter().any(|s| matches!(s.kind, StepKind::SetNote { .. }));
+        let mut r = std::borrow::Cow::Borrowed(self);
+        if newer && self.format_version < 2 {
+            r.to_mut().format_version = 2;
+        }
+        serde_json::to_string_pretty(r.as_ref()).expect("a recipe always serializes") + "\n"
+    }
+
+    /// Records that this recipe was used on `raw`, whose layout an earlier copy of the program may not know.
+    pub fn read_with(&mut self, raw: &RawTable) {
+        if raw.header_extra == 1 {
+            self.format_version = self.format_version.max(2);
+        }
     }
 
     pub(crate) fn bump(&mut self, now: &str, summary: String) {

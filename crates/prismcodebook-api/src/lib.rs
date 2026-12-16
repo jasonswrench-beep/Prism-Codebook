@@ -949,7 +949,8 @@ impl Api {
         let ts = now();
         std::fs::create_dir_all(&folder).map_err(|e| ApiError::new("io", format!("the folder could not be made: {}", e)))?;
         let (entry, _) = Project::store_source(&folder, &path, "src1", format, &ts)?;
-        let recipe = Recipe::new(spec, &ts);
+        let mut recipe = Recipe::new(spec, &ts);
+        recipe.read_with(&read.table);
         let project = Project {
             folder: folder.clone(),
             file: ProjectFile { format: PROJECT_FORMAT.into(), format_version: 1, name, created: ts.clone(), sources: vec![entry], active_source: "src1".into(), merge_files: vec![], pdf_font: None },
@@ -1395,6 +1396,7 @@ impl Api {
         let ts = now();
         let mut updated = s.updated.clone();
         recipe::record_decisions(&mut updated, s.recipe.version, &s.decisions, &ts, &s.ds);
+        updated.read_with(&s.raw);
         let mut rep = ReplayReport {
             date: ts.clone(),
             source_file: s.path.file_name().and_then(|f| f.to_str()).unwrap_or("").to_string(),

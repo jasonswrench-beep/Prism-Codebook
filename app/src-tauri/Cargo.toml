@@ -1,6 +1,6 @@
 [package]
 name = "prismcodebook-app"
-version = "0.1.2"
+version = "0.2.0"
 description = "The Prism Codebook desktop app: a Tauri window around the engine and the React interface."
 edition = "2021"
 rust-version = "1.92"
